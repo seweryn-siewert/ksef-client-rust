@@ -72,7 +72,7 @@ pub async fn get_certificate_metadata_list(
     page_size: Option<i32>,
     page_offset: Option<i32>,
 ) -> Result<GetCertificateMetadataListResponse, KsefError> {
-    let url = client.url_for(routes::CERTIFICATES_QUERY_PATH);
+    let url = client.api_url(routes::CERTIFICATES_QUERY_PATH, &[])?;
 
     let mut query_params = Vec::new();
     if let Some(size) = page_size {
@@ -82,27 +82,21 @@ pub async fn get_certificate_metadata_list(
         query_params.push(("pageOffset", offset.to_string()));
     }
 
-    let access_token = KsefClient::secret_str(&client.access_token.access_token);
+    let access_token = client.bearer()?;
 
     let resp = client
-        .client
-        .post(&url)
-        .query(&query_params)
-        .header("Accept", "application/json")
-        .header("Content-Type", "application/json")
-        .bearer_auth(access_token)
-        .json(&query)
-        .send()
-        .await
-        .map_err(KsefError::RequestError)?;
+        .send(
+            client
+                .api()
+                .post(url)
+                .query(&query_params)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .bearer_auth(access_token)
+                .json(&query),
+        )
+        .await?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
-
-    let parsed: GetCertificateMetadataListResponse =
-        resp.json().await.map_err(KsefError::RequestError)?;
+    let parsed: GetCertificateMetadataListResponse = client.read_json(resp).await?;
     Ok(parsed)
 }

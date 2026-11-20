@@ -1,6 +1,6 @@
 [package]
 name = "ksef-client"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 
 authors = ["pengwius <pengwius@protonmail.ch>", "Seweryn Siewert"]
@@ -26,6 +26,8 @@ base64 = "0.22"
 zip = "9"
 async-trait = "0.1.89"
 secrecy = { version = "0.8", features = ["serde"] }
+zeroize = "1"
+roxmltree = "0.20"
 
 [dev-dependencies]
 ksef-client = { path = ".", features = ["testing-utils"] }

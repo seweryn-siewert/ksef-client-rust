@@ -4,8 +4,10 @@ use crate::client::batch_session::open_batch_session::{
     OpenBatchSessionRequestBuilder, open_batch_session,
 };
 use crate::client::batch_session::upload_batch_parts::upload_batch_parts;
-use crate::client::batch_session::zip::{create_zip, encrypt_zip_parts, split_zip};
-use crate::client::error::KsefError;
+use crate::client::batch_session::zip::{
+    DEFAULT_MAX_ENCRYPTED_PART_SIZE, create_zip, encrypt_zip_parts, split_zip,
+};
+use crate::client::error::{KnownReferences, KsefError, OperationStage};
 use crate::client::online_session::encryption::generate_encryption_data;
 use crate::invoices::InvoicePayload;
 
@@ -27,8 +29,8 @@ pub async fn submit_batch(
     let zip_result = create_zip(invoices)?;
     let total_size = zip_result.metadata.size;
 
-    let max_size = max_part_size_bytes.unwrap_or(50 * 1024 * 1024);
-    let raw_parts = split_zip(&zip_result.content, max_size);
+    let max_size = max_part_size_bytes.unwrap_or(DEFAULT_MAX_ENCRYPTED_PART_SIZE);
+    let raw_parts = split_zip(&zip_result.content, max_size)?;
 
     let encryption_data = generate_encryption_data(client).await?;
 
@@ -62,12 +64,25 @@ pub async fn submit_batch(
 
     let open_request = builder.build()?;
 
-    let session_response = open_batch_session(client, open_request).await?;
+    let session_response = open_batch_session(client, open_request)
+        .await
+        .map_err(|e| e.at(OperationStage::OpenBatchSession, KnownReferences::default()))?;
     let reference_number = session_response.reference_number.clone();
 
     upload_batch_parts(client, &session_response, &encrypted_parts).await?;
 
-    close_batch_session(client, &reference_number).await?;
+    close_batch_session(client, &reference_number)
+        .await
+        .map_err(|e| {
+            e.at(
+                OperationStage::CloseBatchSession,
+                KnownReferences {
+                    session_reference_number: Some(reference_number.clone()),
+                    uploaded_parts: (1..=encrypted_parts.len() as u32).collect(),
+                    ..Default::default()
+                },
+            )
+        })?;
 
     Ok(BatchSubmissionResult {
         reference_number,

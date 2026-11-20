@@ -6,7 +6,7 @@ __[Oficjalna Dokumentacja](https://github.com/CIRFMF/ksef-docs/blob/main/pobiera
 
 ### 1. Pobieranie metadanych faktur
 
-```rust
+```rust,ignore
 let now = chrono::Utc::now();
 let start_of_day = now.date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc();
 let from_date = start_of_day.to_rfc3339();
@@ -42,7 +42,7 @@ println!("Total results: {}", metadata_resp.total_results);
 - `to(String)` — opcjonalne. Koniec zakresu (RFC3339). Jeżeli puste, oznacza „do teraz”.
 - `restrict_to_permanent_storage_hwm_date(bool)` — opcjonalne. Flaga, która wskazuje czy zakres ma być ograniczony do wartości HWM (przydatne w scenariuszach przyrostowych).
 
-```rust
+```rust,ignore
 let date_range = DateRangeBuilder::new()
     .date_type(DateType::Invoicing)
     .from("2024-02-01T00:00:00Z")
@@ -74,7 +74,7 @@ Opcjonalne pola:
 - `invoice_types(Vec<InvoiceType>)` — lista typów faktur (np. `Vat`, `Kor`).
 - `has_attachment(bool)` — czy faktura ma załącznik.
 
-```rust
+```rust,ignore
 let query = QueryCriteriaBuilder::new()
     .subject_type(SubjectType::Subject1)
     .date_range(date_range)
@@ -91,7 +91,7 @@ let query = QueryCriteriaBuilder::new()
 - `page_offset(i32)` — opcjonalne. Offset paginacji (domyślnie 0).
 - `page_size(i32)` — opcjonalne. Rozmiar strony (ile wyników na jedną stronę).
 
-```rust
+```rust,ignore
 let req = FetchInvoiceMetadataRequestBuilder::new()
     .query(query)
     .page_offset(0)
@@ -103,11 +103,11 @@ let req = FetchInvoiceMetadataRequestBuilder::new()
 
 Jeżeli znasz `ksefNumber` (numer KSeF) faktury, możesz pobrać jej treść
 
-```rust
+```rust,ignore
 use ksef_client::types::KsefNumber;
 
 let ksef_number_str = /* numer KSeF faktury jako String */;
-let ksef_number = KsefNumber::new(ksef_number_str);
+let ksef_number = KsefNumber::new(ksef_number_str)?;
 
 let invoice = client.fetch_invoice(ksef_number).await?;
 let xml_bytes = invoice.content; // Vec<u8>
@@ -121,50 +121,79 @@ Eksport to flow, które:
 1. Generuje dane szyfrujące (symetryczny klucz + IV i zaszyfrowany klucz wysyłany do KSeF),
 2. Uruchamia eksport (`POST /v2/invoices/exports`),
 3. Polluje status eksportu (`GET /v2/invoices/exports/{ref}`),
-4. Po sukcesie pobiera część/ części paczki, odszyfrowuje je i zwraca zawartość.
+4. Po sukcesie pobiera części paczki, sprawdza je i odszyfrowuje.
 
-Przykład wywołania helpera `export_invoices`:
+
+
+Eksport zwraca części jednego archiwum ZIP: każda część jest pobrana, sprawdzona (status HTTP, rozmiary, SHA-256 szyfrogramu i treści) i odszyfrowana. Pojedyncza część **nie jest** samodzielnym plikiem ZIP — archiwum to części połączone według `ordinalNumber` (`ExportResult::archive()`).
+
+Bezpieczne rozpakowanie:
+- `unpack_package` sprawdza archiwum: dokładnie jeden `_metadata.json`, tylko pliki `<numer KSeF>.xml` z metadanych, bez duplikatów, katalogów i linków, `invoiceCount` zgodne z liczbą faktur, limity rozmiaru i liczby wpisów egzekwowane podczas odczytu;
+- nazwy plików na dysku pochodzą wyłącznie ze zweryfikowanego numeru KSeF, nigdy z nazw w archiwum;
+- katalog docelowy jest **nowy** i prywatny (`0700`); pliki są tworzone z `create_new` (`0600`), więc istniejący plik lub link powoduje błąd zamiast nadpisania.
 
 ```rust
-let export_result = client
-    .export_invoices(query_req.query.clone())
-    .await?; // Zwraca strukturyzowany wynik: status + odszyfrowane części
+use ksef_client::invoices::{FetchedInvoice, unpack_package};
+use ksef_client::transport::Limits;
+use ksef_client::types::KsefNumber;
+use std::io::Write;
+use std::path::Path;
 
-let exported_parts = export_result.parts;
-println!("Exported {} parts", exported_parts.len());
-
-let output_dir = std::path::Path::new("exported_packages");
-std::fs::create_dir_all(&output_dir)?;
-
-for part in exported_parts.iter() {
-    println!("Processing part: {}", part.metadata.part_name);
-
-    // Fragment A: szybki zapis odszyfrowanej części jako surowy plik .zip
-    let part_file_path = output_dir.join(&part.metadata.part_name);
-    std::fs::write(&part_file_path, &part.content)?; // part.content jest odszyfrowane
-    println!("Saved exported part to {:?}", part_file_path);
-
-    // Fragment B: otwarcie ZIP w pamięci i przetworzenie plików wewnątrz
-    let cursor = std::io::Cursor::new(&part.content);
-    let mut archive = zip::ZipArchive::new(cursor)?;
-    let part_dir = output_dir.join(part.metadata.part_name.replace("/", "_"));
-    std::fs::create_dir_all(&part_dir)?;
-
-    for i in 0..archive.len() {
-        let mut file = archive.by_index(i)?;
-        let file_name = file.name().to_string();
-        let mut contents = Vec::new();
-        use std::io::Read;
-        file.read_to_end(&mut contents)?;
-        let target_path = part_dir.join(&file_name);
-        std::fs::write(&target_path, &contents)?;
-        println!("Extracted {} -> {:?}", file_name, target_path);
+/// Zapisuje zweryfikowane faktury w nowym, prywatnym katalogu.
+fn save_invoices(invoices: &[FetchedInvoice], dir: &Path) -> std::io::Result<()> {
+    // Tylko nowy katalog: istniejący (np. podstawiony link) jest błędem.
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)?;
+    for invoice in invoices {
+        // Nazwa pliku tylko ze zweryfikowanego numeru KSeF.
+        let number = KsefNumber::new(invoice.metadata.ksef_number.as_str())
+            .map_err(std::io::Error::other)?;
+        let path = dir.join(format!("{number}.xml"));
+        // create_new: kolizja nazw albo istniejący link to błąd, nie nadpisanie.
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(&path)?.write_all(invoice.content.as_bytes())?;
     }
+    Ok(())
 }
-```
 
-- `Fragment A` — szybko zapisujesz dokładnie te bajty, które zwrócił klient.
-- `Fragment B` — od razu rozpakowujesz ZIP i przetwarzasz zawartość, np. odczytujesz pliki XML i `_metadata.json`.
+# fn sample_package() -> (Vec<u8>, i64) {
+#     let n = "6161425044-20261028-720184000005-41";
+#     let meta = serde_json::json!({"invoices": [{"ksefNumber": n, "invoiceNumber": "F/1",
+#         "issueDate": "2026-10-28", "invoicingDate": "2026-10-28T10:00:00Z",
+#         "seller": {"nip": "6161425044"}, "buyer": {"identifier": {"type": "None"}},
+#         "netAmount": 1.0, "grossAmount": 1.0, "vatAmount": 0.0, "currency": "PLN",
+#         "invoicingMode": "Online", "invoiceType": "Vat",
+#         "formCode": {"systemCode": "FA (3)", "schemaVersion": "1-0E", "value": "FA"},
+#         "isSelfInvoicing": false, "hasAttachment": false, "invoiceHash": "x"}]});
+#     let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+#     let o = zip::write::SimpleFileOptions::default();
+#     w.start_file("_metadata.json", o).unwrap();
+#     w.write_all(meta.to_string().as_bytes()).unwrap();
+#     w.start_file(format!("{n}.xml"), o).unwrap();
+#     w.write_all(b"<Faktura/>").unwrap();
+#     (w.finish().unwrap().into_inner(), 1)
+# }
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+// W aplikacji: wynik `client.export_invoices(query).await?`.
+// let export_result = client.export_invoices(query).await?;
+// let archive = export_result.archive(); // Części połączone według ordinalNumber.
+// let count = export_result.status.package.as_ref().map(|p| p.invoice_count).unwrap_or(0);
+# let (archive, count) = sample_package();
+let invoices = unpack_package(&archive, count, &Limits::default())?;
+# let dir = std::env::temp_dir().join(format!("ksef-doc-{}", std::process::id()));
+# let _ = std::fs::remove_dir_all(&dir);
+save_invoices(&invoices, &dir)?;
+# assert!(dir.join("6161425044-20261028-720184000005-41.xml").exists());
+# assert!(save_invoices(&invoices, &dir).is_err(), "an existing directory is refused");
+# std::fs::remove_dir_all(&dir)?;
+# Ok(())
+# }
+```
 
 ### 4. Przyrostowe pobieranie (HWM — High Water Mark)
 
@@ -177,7 +206,7 @@ Dla synchronizacji długoterminowej zalecane jest pobieranie przyrostowe. Idea:
 
 Przykład użycia helpera:
 
-```rust
+```rust,ignore
 let mut state = IncrementalFetchState::new();
 let subject_types = vec![SubjectType::Subject1];
 let default_start = chrono::Utc::now() - chrono::Duration::days(1);

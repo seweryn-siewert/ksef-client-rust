@@ -25,7 +25,7 @@ let context = ContextIdentifier {
     id_type: ContextIdentifierType::Nip,
     value: "1234567890".to_string(),
 };
-let mut client = KsefClient::new(Environment::Test, context);
+let mut client = KsefClient::new(Environment::Test, context)?;
 
 // Build request object
 let auth_request = client.get_auth_token_request(
@@ -98,7 +98,9 @@ After the first login with an XAdES signature, you can generate a long-term KSeF
 let ksef_token = match client.new_ksef_token(true, Default::default(), "Test token").await {
     Ok(token) => {
         use secrecy::ExposeSecret;
-        println!("    KSeF Token: {}", token.token.expose_secret());
+        // Do not print the token: keep it in a secret store (e.g. a password manager or an
+        // environment variable set by the deployment system).
+        println!("    KSeF token created, reference number: {}", token.reference_number);
         token
     }
     Err(e) => {
@@ -124,13 +126,13 @@ let my_token = KsefToken {
 };
 
 // Load token into client state
-client.load_ksef_token(my_token);
+client.load_ksef_token(my_token)?;
 
 match client.authenticate_by_ksef_token().await {
     Ok(()) => {
          use secrecy::ExposeSecret;
          let auth_token = client.auth_token();
-         println!("    Auth Token: {}", auth_token.authentication_token.expose_secret());
+         println!("    Authentication token received (value not printed).");
     }
     Err(e) => {
         eprintln!("Unable to authenticate with KSeF token: {}", e);
@@ -183,7 +185,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         id_type: ContextIdentifierType::Nip,
         value: nip.to_string(),
     };
-    let mut client = KsefClient::new(Environment::Test, context);
+    let mut client = KsefClient::new(Environment::Test, context)?;
 
     // 1. Generate self-signed certificate (only for testing!)
     client.xades.gen_selfsign_cert(
@@ -206,7 +208,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 5. Wait for login completion (get_auth_status polls cyclically)
     if client.get_auth_status().await? {
         println!("Successfully logged in via XAdES.");
-        println!("Access Token: {}", client.access_token().access_token.expose_secret());
+        println!("Access token valid until: {}", client.access_token().access_token_valid_until);
     } else {
         println!("Login failed.");
         return Ok(());
@@ -216,7 +218,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n--- 2. Generate KSeF Token ---");
     // Generate token and load it into client immediately
     let new_token = client.new_ksef_token(true, Default::default(), "Test token").await?;
-    println!("Generated new KSeF token: {}", new_token.token.expose_secret());
+    println!("Generated a new KSeF token (value not printed).");
     println!("Token reference number: {}", new_token.reference_number);
 
     // Here you would normally save the token to a database
@@ -232,7 +234,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         id_type: ContextIdentifierType::Nip,
         value: nip.to_string(),
     };
-    let mut client2 = KsefClient::new(Environment::Test, context2);
+    let mut client2 = KsefClient::new(Environment::Test, context2)?;
 
     // Reconstruct token object (normally from database)
     let ksef_token = KsefToken {
@@ -242,7 +244,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Load token
-    client2.load_ksef_token(ksef_token);
+    client2.load_ksef_token(ksef_token)?;
 
     // Login with token
     client2.authenticate_by_ksef_token().await?;
@@ -251,7 +253,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Check status
     if client2.get_auth_status().await? {
         println!("Successfully logged in via KSeF Token.");
-        println!("Access Token (token session): {}", client2.access_token().access_token.expose_secret());
+        println!("Access token (token session) valid until: {}", client2.access_token().access_token_valid_until);
     } else {
         println!("Token login failed.");
     }
@@ -259,3 +261,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+## Certificate chain verification (2.0)
+
+`authenticate_by_xades_signature` sends `verifyCertificateChain=false` on TEST and DEMO (where
+self-signed certificates are allowed) and does not send the parameter on PRODUCTION — production
+always verifies the chain and the certificate status. Explicit choice:
+`authenticate_by_xades_signature_with(xml, CertificateChainVerification::Verify)`.
+
+The XAdES signature is made with C14N/exc-C14N canonicalisation; a document with a DTD or one that
+is already signed is rejected. A signature can be checked with
+`ksef_client::xades::verify_signature` or the independent `scripts/verify_xades.py`.

@@ -1,8 +1,8 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
+use crate::client::routes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use crate::client::routes;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -112,19 +112,13 @@ pub async fn get_personal_permissions(
     page_size: Option<i32>,
     request_body: Option<GetPersonalPermissionsRequest>,
 ) -> Result<GetPersonalPermissionsResponse, KsefError> {
-    let url = client.url_for(routes::PERMISSIONS_QUERY_PERSONAL_GRANTS_PATH);
+    let url = client.api_url(routes::PERMISSIONS_QUERY_PERSONAL_GRANTS_PATH, &[])?;
 
-    let token = KsefClient::secret_str(&client.access_token.access_token);
-    if token.is_empty() {
-        return Err(KsefError::ApplicationError(
-            0,
-            "No access token available".to_string(),
-        ));
-    }
+    let token = client.bearer()?;
 
     let mut req = client
-        .client
-        .post(&url)
+        .api()
+        .post(url)
         .header("Accept", "application/json")
         .bearer_auth(token);
 
@@ -141,14 +135,8 @@ pub async fn get_personal_permissions(
         req = req.json(&Value::Object(serde_json::Map::new()));
     }
 
-    let resp = req.send().await.map_err(KsefError::RequestError)?;
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
+    let resp = client.send(req).await?;
 
-    let parsed: GetPersonalPermissionsResponse =
-        resp.json().await.map_err(KsefError::RequestError)?;
+    let parsed: GetPersonalPermissionsResponse = client.read_json(resp).await?;
     Ok(parsed)
 }

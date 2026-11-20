@@ -1,7 +1,6 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
 use crate::client::routes;
-use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -107,19 +106,13 @@ pub async fn get_eu_entities_permissions(
     page_size: Option<i32>,
     request_body: Option<GetEuEntitiesPermissionsRequest>,
 ) -> Result<GetEuEntitiesPermissionsResponse, KsefError> {
-    let url = client.url_for(routes::PERMISSIONS_QUERY_EU_ENTITIES_GRANTS_PATH);
+    let url = client.api_url(routes::PERMISSIONS_QUERY_EU_ENTITIES_GRANTS_PATH, &[])?;
 
-    let token = client.access_token.access_token.expose_secret();
-    if token.is_empty() {
-        return Err(KsefError::ApplicationError(
-            0,
-            "No access token available".to_string(),
-        ));
-    }
+    let token = client.bearer()?;
 
     let mut req = client
-        .client
-        .post(&url)
+        .api()
+        .post(url)
         .header("Accept", "application/json")
         .header("Content-Type", "application/json")
         .bearer_auth(token);
@@ -138,15 +131,8 @@ pub async fn get_eu_entities_permissions(
         req = req.json(&Value::Object(Map::new()));
     }
 
-    let resp = req.send().await.map_err(KsefError::RequestError)?;
+    let resp = client.send(req).await?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let resp_body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), resp_body));
-    }
-
-    let parsed: GetEuEntitiesPermissionsResponse =
-        resp.json().await.map_err(KsefError::RequestError)?;
+    let parsed: GetEuEntitiesPermissionsResponse = client.read_json(resp).await?;
     Ok(parsed)
 }

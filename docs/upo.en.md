@@ -9,7 +9,7 @@ __[Official Documentation](https://api-test.ksef.mf.gov.pl/docs/v2/index.html#ta
 ```rust
 use ksef_client::types::ReferenceNumber;
 
-let session_reference_number = ReferenceNumber::new("20231115-SE-...");
+let session_reference_number = ReferenceNumber::new("20231115-SE-...")?;
 
 let upo: GetInvoiceUpoResponse = client
     .get_invoice_upo(
@@ -25,7 +25,7 @@ let upo: GetInvoiceUpoResponse = client
 ```rust
 use ksef_client::types::ReferenceNumber;
 
-let session_reference_number = ReferenceNumber::new("20231115-SE-...");
+let session_reference_number = ReferenceNumber::new("20231115-SE-...")?;
 
 let upo: GetInvoiceUpoResponse = client
     .get_invoice_upo(

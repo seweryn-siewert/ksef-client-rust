@@ -94,12 +94,12 @@ pub async fn get_authorizations_permissions(
     page_size: Option<i32>,
     request: GetAuthorizationsPermissionsRequest,
 ) -> Result<GetAuthorizationsPermissionsResponse, KsefError> {
-    let url = client.url_for(routes::PERMISSIONS_QUERY_AUTHORIZATIONS_GRANTS_PATH);
-    let access_token = KsefClient::secret_str(&client.access_token.access_token);
+    let url = client.api_url(routes::PERMISSIONS_QUERY_AUTHORIZATIONS_GRANTS_PATH, &[])?;
+    let access_token = client.bearer()?;
 
     let mut req = client
-        .client
-        .post(&url)
+        .api()
+        .post(url)
         .header("Accept", "application/json")
         .bearer_auth(access_token);
 
@@ -110,19 +110,8 @@ pub async fn get_authorizations_permissions(
         req = req.query(&[("pageSize", size)]);
     }
 
-    let resp = req
-        .json(&request)
-        .send()
-        .await
-        .map_err(KsefError::RequestError)?;
+    let resp = client.send(req.json(&request)).await?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
-
-    let parsed: GetAuthorizationsPermissionsResponse =
-        resp.json().await.map_err(KsefError::RequestError)?;
+    let parsed: GetAuthorizationsPermissionsResponse = client.read_json(resp).await?;
     Ok(parsed)
 }

@@ -40,7 +40,7 @@ pub struct BatchFilePartInfo {
     pub file_hash: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct OpenBatchSessionResponse {
     #[serde(rename = "referenceNumber")]
     pub reference_number: String,
@@ -48,7 +48,9 @@ pub struct OpenBatchSessionResponse {
     pub part_upload_requests: Vec<PartUploadRequest>,
 }
 
-#[derive(Debug, Deserialize)]
+/// Upload instruction for one part. The URL is pre-signed (its query string is a credential)
+/// and is therefore never shown by `Debug`; header values are hidden too.
+#[derive(Deserialize)]
 pub struct PartUploadRequest {
     #[serde(rename = "ordinalNumber")]
     pub ordinal_number: usize,
@@ -186,41 +188,57 @@ pub async fn open_batch_session(
     client: &KsefClient,
     request: OpenBatchSessionRequest,
 ) -> Result<OpenBatchSessionResponse, KsefError> {
-    let url = client.url_for(routes::SESSIONS_BATCH_PATH);
-    let http = &client.client;
+    let url = client.api_url(routes::SESSIONS_BATCH_PATH, &[])?;
 
-    let token = KsefClient::secret_str(&client.access_token.access_token);
-    if token.is_empty() {
-        return Err(KsefError::ApplicationError(
-            0,
-            "No access token available".to_string(),
-        ));
-    }
+    let token = client.bearer()?;
 
-    let resp = http
-        .post(&url)
+    let resp = client
+        .api()
+        .post(url)
         .header("Accept", "application/json")
         .bearer_auth(token);
 
     let body = serde_json::to_string(&request).unwrap_or_default();
 
-    let resp = resp
-        .body(body)
-        .header("Content-Type", "application/json")
-        .send()
+    let resp = client
+        .send(resp.body(body).header("Content-Type", "application/json"))
         .await?;
 
-    let status = resp.status();
-
-    if !status.is_success() {
-        let code = status.as_u16();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(code, body));
-    }
-
-    let parsed: OpenBatchSessionResponse = resp.json().await?;
+    let parsed: OpenBatchSessionResponse = client.read_json(resp).await?;
 
     Ok(parsed)
+}
+
+/// URL without its query string and fragment (pre-signed URLs carry credentials there).
+pub(crate) fn redact_url(url: &str) -> String {
+    let cut = url.find(['?', '#']).unwrap_or(url.len());
+    let mut out = crate::client::error::sanitize_for_log(&url[..cut], 200);
+    if cut < url.len() {
+        out.push_str("?[redacted]");
+    }
+    out
+}
+
+impl std::fmt::Debug for PartUploadRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut names: Vec<&String> = self.headers.keys().collect();
+        names.sort();
+        f.debug_struct("PartUploadRequest")
+            .field("ordinal_number", &self.ordinal_number)
+            .field("method", &self.method)
+            .field("url", &redact_url(&self.url))
+            .field("header_names", &names)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for OpenBatchSessionResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenBatchSessionResponse")
+            .field("reference_number", &self.reference_number)
+            .field("part_upload_requests", &self.part_upload_requests)
+            .finish()
+    }
 }
 
 #[cfg(test)]

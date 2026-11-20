@@ -14,9 +14,13 @@ jobs:
   integration:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
       # One test at a time: parallel requests to the shared TEST environment cause sporadic
       # timeouts.
-      - name: All tests (unit and KSeF TEST)
+      - name: All tests (unit, local, KSeF TEST)
         run: cargo test --locked --no-fail-fast -- --test-threads=1

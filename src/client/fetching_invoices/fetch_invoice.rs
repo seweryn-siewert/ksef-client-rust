@@ -1,53 +1,55 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
+use crate::client::ident::IdentifierKind;
+use crate::client::param;
 use crate::client::routes;
 use crate::client::types::KsefNumber;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct FetchInvoiceResponse {
     pub content: Vec<u8>,
-    pub hash: String,
+    /// Value of the `x-ms-meta-hash` header, verified against `content`; `None` when KSeF did
+    /// not send the header (the content is then not verified).
+    pub hash: Option<String>,
+}
+
+/// Shows only the size: invoice content contains personal and business data.
+impl std::fmt::Debug for FetchInvoiceResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FetchInvoiceResponse")
+            .field("content_len", &self.content.len())
+            .field("hash", &self.hash)
+            .finish()
+    }
 }
 
 pub async fn fetch_invoice(
     client: &KsefClient,
     ksef_number: &KsefNumber,
 ) -> Result<FetchInvoiceResponse, KsefError> {
-    let url = client.url_for(&format!("{}/{}", routes::INVOICES_PATH, ksef_number));
-    let http = &client.client;
+    let url = client.api_url(
+        routes::INVOICE,
+        &[param(
+            "ksef_number",
+            IdentifierKind::KsefNumber,
+            ksef_number,
+        )],
+    )?;
 
-    let token = KsefClient::secret_str(&client.access_token.access_token);
-    if token.is_empty() {
-        return Err(KsefError::ApplicationError(
-            0,
-            "No access token available. Please authenticate and redeem token first.".to_string(),
-        ));
-    }
+    let token = client.bearer()?;
 
-    let resp = http
-        .get(&url)
-        .header("Accept", "application/octet-stream")
-        .bearer_auth(token)
-        .send()
+    let resp = client
+        .send(
+            client
+                .api()
+                .get(url)
+                .header("Accept", "application/octet-stream")
+                .bearer_auth(token),
+        )
         .await?;
 
-    let status = resp.status();
-
-    if !status.is_success() {
-        let code = status.as_u16();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(code, body));
-    }
-
-    let hash = resp
-        .headers()
-        .get("x-ms-meta-hash")
-        .and_then(|h| h.to_str().ok())
-        .map(|s| s.to_string())
-        .unwrap_or_default();
-
-    let content = resp.bytes().await?.to_vec();
-
+    let (content, hash) =
+        crate::client::http::read_document(resp, client.limits().document, "invoice").await?;
     Ok(FetchInvoiceResponse { content, hash })
 }

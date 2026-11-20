@@ -125,13 +125,15 @@ async fn enroll_and_build_cert_qr(
 #[tokio::test]
 async fn test_generate_invoice_qr_code() {
     let client: KsefClient = common::authorize_client().await;
-    let seller_nip = client.context.value.clone();
+    let seller_nip = client.context().value.clone();
 
     let (issue_date, invoice_hash) = submit_invoice_and_get_hash(&client, &seller_nip)
         .await
         .expect("Invoice submission failed or was rejected");
 
-    let url = client.build_invoice_verification_url(&seller_nip, &issue_date, &invoice_hash);
+    let url = client
+        .build_invoice_verification_url(&seller_nip, &issue_date, &invoice_hash)
+        .expect("url");
     println!("Invoice verification URL: {}", url);
 
     assert!(
@@ -143,7 +145,7 @@ async fn test_generate_invoice_qr_code() {
 #[tokio::test]
 async fn test_generate_certificate_qr_code() {
     let client: KsefClient = common::authorize_client().await;
-    let seller_nip = client.context.value.clone();
+    let seller_nip = client.context().value.clone();
 
     let (_issue_date, invoice_hash) = submit_invoice_and_get_hash(&client, &seller_nip)
         .await

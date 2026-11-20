@@ -1,16 +1,17 @@
 use crate::client::KsefClient;
 use crate::client::auth::xades_auth::AuthTokens;
 use crate::client::error::KsefError;
-use crate::client::get_public_key_certificates::PublicKeyCertificateUsage;
+use crate::client::get_public_key_certificates::{PublicKeyCertificateUsage, select_certificate};
 use crate::client::routes;
 use crate::client::traits::*;
 use crate::prelude::ContextIdentifierType;
 use base64::{Engine as _, engine::general_purpose};
 use openssl::md::Md;
-use openssl::pkey::PKey;
+use openssl::pkey::{PKey, Public};
 use openssl::rsa::Padding;
 use secrecy::Secret;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,52 +44,40 @@ struct TokenObject {
 pub async fn submit_ksef_token_auth_request(
     client: &mut KsefClient,
 ) -> Result<AuthTokens, KsefError> {
-    let challenge = match client.get_auth_challenge().await {
-        Ok(challenge) => challenge,
-        Err(e) => return Err(e),
-    };
+    // The KSeF token belongs to one context; it is never used for another one.
+    if let Some(token_type) = &client.ksef_token.context_type
+        && *token_type != client.context.id_type
+    {
+        return Err(KsefError::InvalidState(
+            "the loaded KSeF token belongs to a different context type".to_string(),
+        ));
+    }
+    if let Some(token_value) = &client.ksef_token.context_value
+        && *token_value != client.context.value
+    {
+        return Err(KsefError::InvalidState(
+            "the loaded KSeF token belongs to a different context".to_string(),
+        ));
+    }
+    if KsefClient::secret_str(&client.ksef_token.token).is_empty() {
+        return Err(KsefError::InvalidState("no KSeF token loaded".to_string()));
+    }
 
-    let token = client.ksef_token.token.clone();
-    let context_type = client
-        .ksef_token
-        .context_type
-        .clone()
-        .ok_or_else(|| KsefError::ApplicationError(0, "Context type not set".to_string()))?;
-    let context_value = client
-        .ksef_token
-        .context_value
-        .clone()
-        .ok_or_else(|| KsefError::ApplicationError(0, "Context value not set".to_string()))?;
-
+    let challenge = client.get_auth_challenge().await?;
     let certificates = client.get_public_key_certificates().await?;
-    let encryption_cert = certificates
-        .iter()
-        .find(|c| {
-            c.usage
-                .contains(&PublicKeyCertificateUsage::KsefTokenEncryption)
-        })
-        .ok_or_else(|| {
-            KsefError::Unexpected("No KsefTokenEncryption certificate found".to_string())
-        })?;
+    let certificate = select_certificate(
+        &certificates,
+        PublicKeyCertificateUsage::KsefTokenEncryption,
+        chrono::Utc::now(),
+    )?;
+    let public_key = certificate.public_key()?;
+    let encrypted_token = encrypt_token(
+        KsefClient::secret_str(&client.ksef_token.token),
+        challenge.timestamp_ms,
+        &public_key,
+    )?;
 
-    let cert_der = general_purpose::STANDARD
-        .decode(&encryption_cert.certificate)
-        .map_err(|e| KsefError::Unexpected(format!("Base64 decode error: {}", e)))?;
-
-    let x509 = openssl::x509::X509::from_der(&cert_der).map_err(KsefError::OpenSslError)?;
-
-    let pkey = x509.public_key().map_err(KsefError::OpenSslError)?;
-
-    let pem_bytes = pkey.public_key_to_pem().map_err(KsefError::OpenSslError)?;
-
-    let pem = String::from_utf8(pem_bytes)
-        .map_err(|e| KsefError::Unexpected(format!("UTF-8 error: {}", e)))?;
-
-    let encrypted_token =
-        encrypt_token(KsefClient::secret_str(&token), challenge.timestamp_ms, &pem)
-            .map_err(KsefError::OpenSslError)?;
-
-    let context_type_str = match context_type {
+    let context_type_str = match client.context.id_type {
         ContextIdentifierType::Nip => "Nip",
         ContextIdentifierType::InternalId => "InternalId",
         ContextIdentifierType::NipVatUe => "NipVatUe",
@@ -98,28 +87,20 @@ pub async fn submit_ksef_token_auth_request(
         challenge: challenge.challenge,
         context_identifier: KsefTokenContextIdentifier {
             id_type: context_type_str.to_string(),
-            value: context_value.to_string(),
+            value: client.context.value.clone(),
         },
         encrypted_token,
     };
-    let url = client.url_for(routes::AUTH_KSEF_TOKEN_PATH);
-    let resp = client
-        .client
-        .post(&url)
-        .header("Accept", "application/json")
-        .header("Content-Type", "application/json")
-        .json(&request_body)
-        .send()
-        .await
-        .map_err(KsefError::RequestError)?;
-
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
-
-    let parsed: AuthResponse = resp.json().await.map_err(KsefError::RequestError)?;
+    let url = client.api_url(routes::AUTH_KSEF_TOKEN_PATH, &[])?;
+    let parsed: AuthResponse = client
+        .send_json(
+            client
+                .api()
+                .post(url)
+                .header("Accept", "application/json")
+                .json(&request_body),
+        )
+        .await?;
     let tokens = AuthTokens {
         authentication_token: Secret::new(parsed.authentication_token.token),
         reference_number: parsed.reference_number,
@@ -130,25 +111,22 @@ pub async fn submit_ksef_token_auth_request(
     Ok(tokens)
 }
 
+/// RSA-OAEP (SHA-256) encryption of `token|timestampMs`. The plaintext buffer is zeroed.
 fn encrypt_token(
     token: &str,
     timestamp_ms: i64,
-    public_key_pem: &str,
+    public_key: &PKey<Public>,
 ) -> Result<String, openssl::error::ErrorStack> {
-    let token_with_timestamp = format!("{}|{}", token, timestamp_ms);
-    let token_bytes = token_with_timestamp.as_bytes();
+    let plaintext = Zeroizing::new(format!("{}|{}", token, timestamp_ms).into_bytes());
 
-    let rsa = PKey::public_key_from_pem(public_key_pem.as_bytes())?;
-
-    let mut ctx = openssl::pkey_ctx::PkeyCtx::new(&rsa)?;
+    let mut ctx = openssl::pkey_ctx::PkeyCtx::new(public_key)?;
     ctx.encrypt_init()?;
     ctx.set_rsa_padding(Padding::PKCS1_OAEP)?;
-
     ctx.set_rsa_oaep_md(Md::sha256())?;
     ctx.set_rsa_mgf1_md(Md::sha256())?;
 
     let mut output = vec![];
-    ctx.encrypt_to_vec(token_bytes, &mut output)?;
+    ctx.encrypt_to_vec(&plaintext, &mut output)?;
 
     Ok(general_purpose::STANDARD.encode(output))
 }

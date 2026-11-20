@@ -75,7 +75,7 @@ Możesz także pracować bezpośrednio z poszczególnymi elementami składowymi:
 use ksef_client::types::ReferenceNumber;
 
 let zip = create_zip(&invoices)?;
-let parts = split_zip(&zip.content, 50 * 1024 * 1024); // domyślny podział
+let parts = split_zip(&zip.content, 50 * 1024 * 1024)?; // domyślny podział
 let enc = client.generate_encryption_data().await?;
 let encrypted = encrypt_zip_parts(&parts, &enc.symmetric_key, &enc.initialization_vector)?;
 
@@ -88,5 +88,16 @@ let open_req = OpenBatchSessionRequestBuilder::new()
 
 let response = client.open_batch_session(open_req, None, None, None).await?;
 client.upload_batch_parts(&response, &encrypted).await?;
-client.close_batch_session(ReferenceNumber::new(response.reference_number.as_str())).await?;
+client.close_batch_session(ReferenceNumber::new(response.reference_number.as_str())?).await?;
 ```
+
+## Transfer części i uzgadnianie (2.0)
+
+- `split_zip(content, max)` dzieli ZIP tak, by każda część **po zaszyfrowaniu** miała co najwyżej
+  `max` bajtów (AES-CBC dodaje do 16 bajtów); `max` mniejsze niż 16 jest odrzucane.
+- Części są wysyłane osobnym klientem HTTP bez tokenu, ciasteczek i domyślnych nagłówków. Adres z
+  manifestu musi spełniać `TransportPolicy` (HTTPS, dozwolony host, bez sieci lokalnych); nagłówki
+  manifestu nie mogą ustawiać `Authorization`, `Cookie`, `Host` itp. Cały manifest jest sprawdzany
+  przed pierwszym transferem.
+- Błąd zwraca `KsefError::Operation` z etapem (`OpenBatchSession`, `UploadBatchPart`,
+  `CloseBatchSession`), numerem sesji i listą wysłanych części.

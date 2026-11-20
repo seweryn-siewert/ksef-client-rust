@@ -14,7 +14,9 @@ pub trait KsefTokens {
         description: &str,
     ) -> Result<KsefToken, KsefError>;
 
-    fn load_ksef_token(&mut self, token: KsefToken);
+    /// Loads a KSeF token for [`KsefAuth::authenticate_by_ksef_token`](crate::client::traits::auth::KsefAuth).
+    /// A token whose context differs from the client's context is rejected.
+    fn load_ksef_token(&mut self, token: KsefToken) -> Result<(), KsefError>;
 
     async fn get_ksef_tokens(&mut self) -> Result<Vec<DetailedKsefToken>, KsefError>;
 
@@ -40,8 +42,24 @@ impl KsefTokens for KsefClient {
             .await
     }
 
-    fn load_ksef_token(&mut self, token: KsefToken) {
+    fn load_ksef_token(&mut self, mut token: KsefToken) -> Result<(), KsefError> {
+        if token
+            .context_type
+            .as_ref()
+            .is_some_and(|t| *t != self.context().id_type)
+            || token
+                .context_value
+                .as_ref()
+                .is_some_and(|v| *v != self.context().value)
+        {
+            return Err(KsefError::InvalidState(
+                "the KSeF token belongs to a different context".to_string(),
+            ));
+        }
+        token.context_type = Some(self.context().id_type.clone());
+        token.context_value = Some(self.context().value.clone());
         self.ksef_token = token;
+        Ok(())
     }
 
     async fn get_ksef_tokens(&mut self) -> Result<Vec<DetailedKsefToken>, KsefError> {

@@ -230,19 +230,13 @@ pub async fn get_persons_permissions(
     page_size: Option<i32>,
     request_body: Option<PersonsPermissionsRequest>,
 ) -> Result<GetPersonsPermissionsResponse, KsefError> {
-    let url = client.url_for(routes::PERMISSIONS_QUERY_PERSONS_GRANTS_PATH);
+    let url = client.api_url(routes::PERMISSIONS_QUERY_PERSONS_GRANTS_PATH, &[])?;
 
-    let token = KsefClient::secret_str(&client.access_token.access_token);
-    if token.is_empty() {
-        return Err(KsefError::ApplicationError(
-            0,
-            "No access token available".to_string(),
-        ));
-    }
+    let token = client.bearer()?;
 
     let mut req = client
-        .client
-        .post(&url)
+        .api()
+        .post(url)
         .header("Accept", "application/json")
         .bearer_auth(token);
 
@@ -259,15 +253,8 @@ pub async fn get_persons_permissions(
         req = req.json(&serde_json::json!({}));
     }
 
-    let resp = req.send().await.map_err(KsefError::RequestError)?;
+    let resp = client.send(req).await?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
-
-    let parsed: GetPersonsPermissionsResponse =
-        resp.json().await.map_err(KsefError::RequestError)?;
+    let parsed: GetPersonsPermissionsResponse = client.read_json(resp).await?;
     Ok(parsed)
 }

@@ -1,7 +1,7 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
+use crate::client::ident::{IdentifierKind, normalize_internal_id, validate};
 use crate::client::routes;
-use secrecy::ExposeSecret;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -42,19 +42,16 @@ pub async fn get_subordinate_entities_roles(
     page_size: Option<i32>,
     request_body: Option<GetSubordinateEntitiesRolesRequest>,
 ) -> Result<GetSubordinateEntitiesRolesResponse, KsefError> {
-    let url = client.url_for(routes::PERMISSIONS_QUERY_SUBORDINATE_ENTITIES_ROLES_PATH);
+    let url = client.api_url(
+        routes::PERMISSIONS_QUERY_SUBORDINATE_ENTITIES_ROLES_PATH,
+        &[],
+    )?;
 
-    let token = client.access_token.access_token.expose_secret();
-    if token.is_empty() {
-        return Err(KsefError::ApplicationError(
-            0,
-            "No access token available".to_string(),
-        ));
-    }
+    let token = client.bearer()?;
 
     let mut req = client
-        .client
-        .post(&url)
+        .api()
+        .post(url)
         .header("Accept", "application/json")
         .header("Content-Type", "application/json")
         .bearer_auth(token);
@@ -67,25 +64,24 @@ pub async fn get_subordinate_entities_roles(
     }
 
     if let Some(ref body) = request_body {
-        let mut body_value = serde_json::to_value(body).unwrap_or(Value::Object(Map::new()));
+        let mut body_value = serde_json::to_value(body)?;
 
         if let Some(sub_id) = body_value.get_mut("subordinateEntityIdentifier") {
-            if let Some(id_type) = sub_id.get("type") {
-                if id_type == "InternalId" {
-                    if let Some(v) = sub_id.get_mut("value") {
-                        if let Some(s) = v.as_str() {
-                            if !s.contains('-') {
-                                let digits_only: String =
-                                    s.chars().filter(|c| c.is_ascii_digit()).collect();
-                                if digits_only.len() > 10 {
-                                    let (nip, rest) = digits_only.split_at(10);
-                                    let hyphenated = format!("{}-{}", nip, rest);
-                                    *v = Value::String(hyphenated);
-                                }
-                            }
-                        }
-                    }
-                }
+            let is_internal = sub_id.get("type").and_then(Value::as_str) == Some("InternalId");
+            if let Some(v) = sub_id.get_mut("value")
+                && let Some(s) = v.as_str()
+            {
+                let normalized = if is_internal {
+                    normalize_internal_id("subordinate_entity_identifier.value", s)?
+                } else {
+                    validate(
+                        "subordinate_entity_identifier.value",
+                        IdentifierKind::Other,
+                        s,
+                    )?;
+                    s.to_string()
+                };
+                *v = Value::String(normalized);
             }
         }
 
@@ -94,15 +90,8 @@ pub async fn get_subordinate_entities_roles(
         req = req.json(&Value::Object(Map::new()));
     }
 
-    let resp = req.send().await.map_err(KsefError::RequestError)?;
+    let resp = client.send(req).await?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let resp_body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), resp_body));
-    }
-
-    let parsed: GetSubordinateEntitiesRolesResponse =
-        resp.json().await.map_err(KsefError::RequestError)?;
+    let parsed: GetSubordinateEntitiesRolesResponse = client.read_json(resp).await?;
     Ok(parsed)
 }

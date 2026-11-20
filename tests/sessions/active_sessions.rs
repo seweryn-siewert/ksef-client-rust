@@ -1,5 +1,5 @@
-use ksef_client::prelude::*;
 use crate::common;
+use ksef_client::prelude::*;
 
 #[tokio::test]
 async fn test_get_active_sessions() {

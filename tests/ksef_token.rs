@@ -12,7 +12,7 @@ async fn test_ksef_token_lifecycle() {
         id_type: ContextIdentifierType::Nip,
         value: nip.clone(),
     };
-    let mut client = KsefClient::new(Environment::Test, context);
+    let mut client = KsefClient::new(Environment::Test, context).expect("client");
     let given_name = "Eugeniusz";
     let surname = "Fakturowski";
     let serial_prefix = "TINPL";
@@ -87,7 +87,7 @@ async fn test_ksef_token_lifecycle() {
         Err(e) => panic!("Failed to generate new KSeF token: {:?}", e),
     }
 
-    let ksef_token = client.ksef_token.clone();
+    let ksef_token = client.ksef_token().clone();
 
     println!("Listing KSeF tokens...");
     match client.get_ksef_tokens().await {
@@ -113,8 +113,6 @@ async fn test_ksef_token_lifecycle() {
     }
 
     println!("Authenticating using KSeF token...");
-    client.ksef_token.context_type = Some(ContextIdentifierType::Nip);
-    client.ksef_token.context_value = Some(nip.clone());
 
     match client.authenticate_by_ksef_token().await {
         Ok(()) => {

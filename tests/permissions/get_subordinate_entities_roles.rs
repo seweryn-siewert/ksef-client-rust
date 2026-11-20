@@ -23,7 +23,7 @@ async fn test_get_subordinate_entities_roles() {
     let client: ksef_client::KsefClient = common::authorize_client().await;
     let target_nip: String = common::generate_random_nip().await;
 
-    let parent_nip = client.context.value.clone();
+    let parent_nip = client.context().value.clone();
     let internal_id_prefix = format!("{}0000", parent_nip);
     let checksum = calculate_checksum(&internal_id_prefix).await;
     let internal_id = format!("{}{}", internal_id_prefix, checksum);

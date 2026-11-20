@@ -1,5 +1,6 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
+use crate::client::ident::{IdentifierKind, normalize_internal_id, validate};
 use crate::client::routes;
 
 use serde::{Deserialize, Serialize};
@@ -13,14 +14,17 @@ pub struct EntitiesContextIdentifier {
 }
 
 impl EntitiesContextIdentifier {
-    fn normalize(&mut self) {
-        if self.identifier_type == "InternalId" && !self.value.contains('-') {
-            let digits_only: String = self.value.chars().filter(|c| c.is_ascii_digit()).collect();
-            if digits_only.len() > 10 {
-                let (nip, rest) = digits_only.split_at(10);
-                self.value = format!("{}-{}", nip, rest);
+    /// Validates an `InternalId`; 15 digits get the canonical `NIP-NNNNN` form. Digits are
+    /// never extracted from other text.
+    fn normalize(&mut self) -> Result<(), KsefError> {
+        match self.identifier_type.as_str() {
+            "InternalId" => {
+                self.value = normalize_internal_id("identifier.value", &self.value)?;
             }
+            "Nip" => validate("identifier.value", IdentifierKind::Nip, &self.value)?,
+            _ => validate("identifier.value", IdentifierKind::Other, &self.value)?,
         }
+        Ok(())
     }
 }
 
@@ -55,19 +59,13 @@ pub async fn get_entities_permissions(
     page_size: Option<i32>,
     request_body: Option<GetEntitiesPermissionsRequest>,
 ) -> Result<GetEntitiesPermissionsResponse, KsefError> {
-    let url = client.url_for(routes::PERMISSIONS_QUERY_ENTITIES_GRANTS_PATH);
+    let url = client.api_url(routes::PERMISSIONS_QUERY_ENTITIES_GRANTS_PATH, &[])?;
 
-    let token = KsefClient::secret_str(&client.access_token.access_token);
-    if token.is_empty() {
-        return Err(KsefError::ApplicationError(
-            0,
-            "No access token available".to_string(),
-        ));
-    }
+    let token = client.bearer()?;
 
     let mut req = client
-        .client
-        .post(&url)
+        .api()
+        .post(url)
         .header("Accept", "application/json")
         .header("Content-Type", "application/json")
         .bearer_auth(token);
@@ -82,22 +80,15 @@ pub async fn get_entities_permissions(
     if let Some(body) = &request_body {
         let mut body_clone = body.clone();
         if let Some(ctx_id) = &mut body_clone.context_identifier {
-            ctx_id.normalize();
+            ctx_id.normalize()?;
         }
         req = req.json(&body_clone);
     } else {
         req = req.json(&serde_json::json!({}));
     }
 
-    let resp = req.send().await.map_err(KsefError::RequestError)?;
+    let resp = client.send(req).await?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let resp_body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), resp_body));
-    }
-
-    let parsed: GetEntitiesPermissionsResponse =
-        resp.json().await.map_err(KsefError::RequestError)?;
+    let parsed: GetEntitiesPermissionsResponse = client.read_json(resp).await?;
     Ok(parsed)
 }

@@ -3,7 +3,7 @@ use crate::client::auth;
 use crate::client::auth::auth_challenge::AuthChallenge;
 use crate::client::auth::auth_token_request::{AuthTokenRequest, SubjectIdentifierType};
 use crate::client::auth::get_access_token::AccessTokens;
-use crate::client::auth::xades_auth::AuthTokens;
+use crate::client::auth::xades_auth::{AuthTokens, CertificateChainVerification};
 use crate::client::error::KsefError;
 use async_trait::async_trait;
 
@@ -19,6 +19,14 @@ pub trait KsefAuth {
     async fn authenticate_by_xades_signature(
         &mut self,
         signed_xml: String,
+    ) -> Result<(), KsefError>;
+
+    /// Like [`KsefAuth::authenticate_by_xades_signature`] with an explicit
+    /// `verifyCertificateChain` choice.
+    async fn authenticate_by_xades_signature_with(
+        &mut self,
+        signed_xml: String,
+        chain: CertificateChainVerification,
     ) -> Result<(), KsefError>;
 
     async fn authenticate_by_ksef_token(&mut self) -> Result<(), KsefError>;
@@ -56,7 +64,20 @@ impl KsefAuth for KsefClient {
         &mut self,
         signed_xml: String,
     ) -> Result<(), KsefError> {
-        auth::xades_auth::submit_xades_auth_request_and_load(self, signed_xml).await
+        auth::xades_auth::submit_xades_auth_request_and_load(
+            self,
+            signed_xml,
+            CertificateChainVerification::EnvironmentDefault,
+        )
+        .await
+    }
+
+    async fn authenticate_by_xades_signature_with(
+        &mut self,
+        signed_xml: String,
+        chain: CertificateChainVerification,
+    ) -> Result<(), KsefError> {
+        auth::xades_auth::submit_xades_auth_request_and_load(self, signed_xml, chain).await
     }
 
     async fn authenticate_by_ksef_token(&mut self) -> Result<(), KsefError> {

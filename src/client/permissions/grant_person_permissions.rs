@@ -325,26 +325,21 @@ pub async fn grant_person_permissions(
     client: &KsefClient,
     request: GrantPersonPermissionsRequest,
 ) -> Result<GrantPersonPermissionsResponse, KsefError> {
-    let url = client.url_for(routes::PERMISSIONS_PERSONS_GRANTS_PATH);
-    let access_token = &client.access_token.access_token;
+    let url = client.api_url(routes::PERMISSIONS_PERSONS_GRANTS_PATH, &[])?;
+    let access_token = client.bearer()?;
 
     let resp = client
-        .client
-        .post(&url)
-        .header("Accept", "application/json")
-        .bearer_auth(KsefClient::secret_str(access_token))
-        .json(&request)
-        .send()
-        .await
-        .map_err(KsefError::RequestError)?;
+        .send(
+            client
+                .api()
+                .post(url)
+                .header("Accept", "application/json")
+                .bearer_auth(access_token)
+                .json(&request),
+        )
+        .await?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
+    let parsed_value: serde_json::Value = client.read_json(resp).await?;
 
-    let parsed_value: serde_json::Value = resp.json().await.map_err(KsefError::RequestError)?;
-
-    process_status_response(client, parsed_value, 10, 500).await
+    process_status_response(client, parsed_value).await
 }

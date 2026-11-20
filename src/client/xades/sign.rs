@@ -1,50 +1,97 @@
+//! XAdES-BES enveloped signature of XML documents built by the library (KSeF
+//! `AuthTokenRequest`).
+//!
+//! Digests and the signature are computed over real canonical forms
+//! ([`c14n`](super::c14n)): the document with the `enveloped-signature` transform and exclusive
+//! C14N, `SignedProperties` with exclusive C14N in its final position, `SignedInfo` with
+//! inclusive C14N in its final position. A document that already contains a `ds:Signature` is
+//! rejected (counter-signatures and re-signing are not supported).
+
 use crate::client::error::KsefError;
+use crate::client::xades::c14n::{self, Mode, NS_DSIG, NS_XADES};
 use crate::client::xades::utils::xml_escape;
 use base64::{Engine as _, engine::general_purpose};
 use chrono::{SecondsFormat, Utc};
 use openssl::ecdsa::EcdsaSig;
-use openssl::hash::{MessageDigest, hash};
+use openssl::hash::MessageDigest;
 use openssl::pkcs12::ParsedPkcs12_2;
 use openssl::pkey::PKey;
 use openssl::pkey::{Id, PKeyRef};
 use openssl::sign::Signer;
 use openssl::x509::X509;
-use regex::Regex;
+
+const DOC_DIGEST: &str = "@@KSEF-DOCUMENT-DIGEST@@";
+const PROPS_DIGEST: &str = "@@KSEF-SIGNED-PROPERTIES-DIGEST@@";
+const SIGNATURE_VALUE: &str = "@@KSEF-SIGNATURE-VALUE@@";
 
 pub fn sign(xml: &str, pkcs12: &ParsedPkcs12_2) -> Result<String, KsefError> {
-    let pkey: &PKey<openssl::pkey::Private> = match &pkcs12.pkey {
-        Some(pk) => pk,
-        None => {
-            return Err(KsefError::Unexpected(
-                "PKCS#12 does not contain a private key".to_string(),
-            ));
-        }
-    };
+    let pkey: &PKey<openssl::pkey::Private> = pkcs12.pkey.as_ref().ok_or_else(|| {
+        KsefError::Unexpected("PKCS#12 does not contain a private key".to_string())
+    })?;
+    let cert: &X509 = pkcs12.cert.as_ref().ok_or_else(|| {
+        KsefError::Unexpected("PKCS#12 does not contain a certificate".to_string())
+    })?;
 
-    let cert: &X509 = match &pkcs12.cert {
-        Some(c) => c,
-        None => {
+    // Parse the input with the restricted parser; refuse an already signed document.
+    {
+        let doc = c14n::parse(xml)?;
+        if doc
+            .descendants()
+            .any(|n| n.has_tag_name((NS_DSIG, "Signature")))
+        {
             return Err(KsefError::Unexpected(
-                "PKCS#12 does not contain a certificate".to_string(),
+                "the document already contains a ds:Signature; re-signing is not supported"
+                    .to_string(),
             ));
         }
-    };
+        for marker in [DOC_DIGEST, PROPS_DIGEST, SIGNATURE_VALUE] {
+            if xml.contains(marker) {
+                return Err(KsefError::Unexpected(
+                    "reserved marker in document".to_string(),
+                ));
+            }
+        }
+    }
 
     let cert_der = cert.to_der()?;
     let cert_b64 = general_purpose::STANDARD.encode(&cert_der);
-
-    let signed_properties = build_signed_properties(cert, cert_der)?;
-    let signed_properties_c14n = canonicalize_signed_properties_in_qp(&signed_properties);
-    let digest_signed_properties = sha256_b64(signed_properties_c14n.as_bytes());
-
-    let doc_for_digest = remove_existing_signature(xml);
-    let doc_c14n = canonicalize_common(&doc_for_digest, true);
-    let digest_doc = sha256_b64(doc_c14n.as_bytes());
-
     let algorithm = SignatureAlgorithm::for_key(pkey.as_ref())?;
-    let signed_info = build_signed_info(algorithm, &digest_doc, &digest_signed_properties);
-    let signed_info_c14n = canonicalize_inclusive(&signed_info);
+    let signed_properties = build_signed_properties(cert, cert_der)?;
+    let signed_info = build_signed_info(algorithm, DOC_DIGEST, PROPS_DIGEST);
+    let signature = format!(
+        "<Signature Id=\"Signature\" xmlns=\"{NS_DSIG}\">{signed_info}<SignatureValue>{SIGNATURE_VALUE}</SignatureValue><KeyInfo><X509Data><X509Certificate>{cert_b64}</X509Certificate></X509Data></KeyInfo><Object><xades:QualifyingProperties Target=\"#Signature\" xmlns:xades=\"{NS_XADES}\" xmlns=\"{NS_DSIG}\">{signed_properties}</xades:QualifyingProperties></Object></Signature>"
+    );
+    let draft = insert_signature_into_enveloped(xml, &signature)?;
 
+    // Reference digests over the document as it will be sent.
+    let (doc_digest, props_digest) = {
+        let doc = c14n::parse(&draft)?;
+        let sig = signature_element(&doc)?;
+        let document = c14n::canonicalize(&draft, doc.root(), Mode::Exclusive, Some(sig.id()))?;
+        let props = sig
+            .descendants()
+            .find(|n| n.has_tag_name((NS_XADES, "SignedProperties")))
+            .ok_or_else(|| KsefError::Unexpected("SignedProperties missing".to_string()))?;
+        let props = c14n::canonicalize(&draft, props, Mode::Exclusive, None)?;
+        (
+            sha256_b64(document.as_bytes()),
+            sha256_b64(props.as_bytes()),
+        )
+    };
+    let with_digests =
+        draft
+            .replacen(DOC_DIGEST, &doc_digest, 1)
+            .replacen(PROPS_DIGEST, &props_digest, 1);
+
+    let signed_info_c14n = {
+        let doc = c14n::parse(&with_digests)?;
+        let sig = signature_element(&doc)?;
+        let si = sig
+            .children()
+            .find(|n| n.has_tag_name((NS_DSIG, "SignedInfo")))
+            .ok_or_else(|| KsefError::Unexpected("SignedInfo missing".to_string()))?;
+        c14n::canonicalize(&with_digests, si, Mode::Inclusive, None)?
+    };
     let signature_value = match algorithm {
         SignatureAlgorithm::RsaSha256 => {
             rsa_sha256_sign_b64(pkey.as_ref(), signed_info_c14n.as_bytes())?
@@ -53,77 +100,59 @@ pub fn sign(xml: &str, pkcs12: &ParsedPkcs12_2) -> Result<String, KsefError> {
             ecdsa_sha256_sign_b64(pkey.as_ref(), signed_info_c14n.as_bytes(), field_bytes)?
         }
     };
-
-    let key_info = format!(
-        "<KeyInfo><X509Data><X509Certificate>{}</X509Certificate></X509Data></KeyInfo>",
-        cert_b64
-    );
-
-    let qualifying_props = compact_xml(&format!(
-        r###"
-        <Object>
-            <xades:QualifyingProperties Target="#Signature" xmlns:xades="http://uri.etsi.org/01903/v1.3.2#" xmlns="http://www.w3.org/2000/09/xmldsig#">
-                {}
-            </xades:QualifyingProperties>
-        </Object>"###,
-        signed_properties
-    ));
-
-    let signature = compact_xml(&format!(
-        r###"
-        <Signature Id="Signature" xmlns="http://www.w3.org/2000/09/xmldsig#">
-            {}
-            <SignatureValue>{}</SignatureValue>
-            {}{}
-        </Signature>"###,
-        signed_info, signature_value, key_info, qualifying_props
-    ));
-
-    let signed_xml = insert_signature_into_enveloped(xml, &signature)?;
-
-    Ok(signed_xml)
+    Ok(with_digests.replacen(SIGNATURE_VALUE, &signature_value, 1))
 }
 
+fn signature_element<'a, 'i>(
+    doc: &'a roxmltree::Document<'i>,
+) -> Result<roxmltree::Node<'a, 'i>, KsefError> {
+    let mut found = doc
+        .root_element()
+        .children()
+        .filter(|n| n.has_tag_name((NS_DSIG, "Signature")));
+    let sig = found
+        .next()
+        .ok_or_else(|| KsefError::Unexpected("Signature missing".to_string()))?;
+    if found.next().is_some() {
+        return Err(KsefError::Unexpected("more than one Signature".to_string()));
+    }
+    Ok(sig)
+}
+
+/// Inserts the signature as the last child of the document element (also when the document
+/// element is empty, `<Root/>`).
 fn insert_signature_into_enveloped(
     xml: &str,
     signature_fragment: &str,
 ) -> Result<String, KsefError> {
-    let s = xml.trim();
-    let body = if s.starts_with("<?xml") {
-        if let Some(pos) = s.find("?>") {
-            s[(pos + 2)..].trim()
-        } else {
-            s
-        }
-    } else {
-        s
-    };
-
-    let root_name = if let Some(start) = body.find('<') {
-        if let Some(end) = body[start + 1..].find([' ', '>', '\t', '\n', '\r', '/']) {
-            let name = &body[start + 1..start + 1 + end];
-            name.to_string()
-        } else {
-            return Err(KsefError::Unexpected(
-                "failed to determine root element name".to_string(),
-            ));
-        }
-    } else {
-        return Err(KsefError::Unexpected("invalid XML input".to_string()));
-    };
-
-    let closing_tag = format!("</{}>", root_name);
-    if let Some(pos) = s.rfind(&closing_tag) {
-        let mut out = String::with_capacity(s.len() + signature_fragment.len() + 64);
-        out.push_str(&s[..pos]);
+    let doc = c14n::parse(xml)?;
+    let root = doc.root_element();
+    let range = root.range();
+    let element = &xml[range.clone()];
+    let mut out = String::with_capacity(xml.len() + signature_fragment.len() + 64);
+    if element.ends_with("/>") {
+        let name_end = element[1..]
+            .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+            .map(|i| i + 1)
+            .ok_or_else(|| KsefError::Unexpected("invalid root element".to_string()))?;
+        let qname = &element[1..name_end];
+        out.push_str(&xml[..range.end - 2]);
+        out.push('>');
         out.push_str(signature_fragment);
-        out.push_str(&s[pos..]);
-        return Ok(out);
+        out.push_str("</");
+        out.push_str(qname);
+        out.push('>');
+        out.push_str(&xml[range.end..]);
+    } else {
+        let close = element
+            .rfind("</")
+            .ok_or_else(|| KsefError::Unexpected("closing root tag not found".to_string()))?;
+        let pos = range.start + close;
+        out.push_str(&xml[..pos]);
+        out.push_str(signature_fragment);
+        out.push_str(&xml[pos..]);
     }
-
-    Err(KsefError::Unexpected(
-        "failed to find closing root tag to insert Signature".to_string(),
-    ))
+    Ok(out)
 }
 
 fn build_signed_properties(cert: &X509, cert_der: Vec<u8>) -> Result<String, KsefError> {
@@ -136,10 +165,7 @@ fn build_signed_properties(cert: &X509, cert_der: Vec<u8>) -> Result<String, Kse
             format!(
                 "{}={}",
                 e.object().nid().short_name().unwrap_or(""),
-                e.data()
-                    .as_utf8()
-                    .map(|s| s.to_string())
-                    .unwrap_or_default()
+                String::from_utf8_lossy(e.data().as_slice())
             )
         })
         .collect::<Vec<_>>()
@@ -148,35 +174,15 @@ fn build_signed_properties(cert: &X509, cert_der: Vec<u8>) -> Result<String, Kse
     let serial_bn = cert
         .serial_number()
         .to_bn()
-        .and_then(|bn| bn.to_dec_str().map(|s| s.to_string()))
-        .unwrap_or_else(|_| "0".to_string());
+        .and_then(|bn| bn.to_dec_str().map(|s| s.to_string()))?;
 
-    let signed_properties = format!(
-        r###"
-        <xades:SignedProperties Id="SignedProperties">
-            <xades:SignedSignatureProperties>
-                <xades:SigningTime>{}</xades:SigningTime>
-                <xades:SigningCertificate>
-                    <xades:Cert>
-                        <xades:CertDigest>
-                            <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256" xmlns="http://www.w3.org/2000/09/xmldsig#" />
-                            <DigestValue xmlns="http://www.w3.org/2000/09/xmldsig#">{}</DigestValue>
-                        </xades:CertDigest>
-                        <xades:IssuerSerial>
-                            <X509IssuerName xmlns="http://www.w3.org/2000/09/xmldsig#">{}</X509IssuerName>
-                            <X509SerialNumber xmlns="http://www.w3.org/2000/09/xmldsig#">{}</X509SerialNumber>
-                        </xades:IssuerSerial>
-                    </xades:Cert>
-                </xades:SigningCertificate>
-            </xades:SignedSignatureProperties>
-        </xades:SignedProperties>"###,
+    Ok(format!(
+        "<xades:SignedProperties Id=\"SignedProperties\"><xades:SignedSignatureProperties><xades:SigningTime>{}</xades:SigningTime><xades:SigningCertificate><xades:Cert><xades:CertDigest><DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\" xmlns=\"{NS_DSIG}\"></DigestMethod><DigestValue xmlns=\"{NS_DSIG}\">{}</DigestValue></xades:CertDigest><xades:IssuerSerial><X509IssuerName xmlns=\"{NS_DSIG}\">{}</X509IssuerName><X509SerialNumber xmlns=\"{NS_DSIG}\">{}</X509SerialNumber></xades:IssuerSerial></xades:Cert></xades:SigningCertificate></xades:SignedSignatureProperties></xades:SignedProperties>",
         Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
         cert_digest_b64,
         xml_escape(&issuer),
         xml_escape(&serial_bn)
-    );
-
-    Ok(compact_xml(&signed_properties))
+    ))
 }
 
 /// Signature algorithm chosen from the private key: KSeF certificates have RSA or EC (ECDSA)
@@ -221,143 +227,12 @@ fn build_signed_info(
     digest_doc_b64: &str,
     digest_signed_props_b64: &str,
 ) -> String {
-    let si = format!(
-        r###"
-        <SignedInfo>
-            <CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315" />
-            <SignatureMethod Algorithm="{}" />
-            <Reference URI="">
-                <Transforms>
-                    <Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature" />
-                    <Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#" />
-                </Transforms>
-                <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256" />
-                <DigestValue>{}</DigestValue>
-            </Reference>
-            <Reference URI="#SignedProperties" Type="http://uri.etsi.org/01903#SignedProperties">
-                <Transforms>
-                    <Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#" />
-                </Transforms>
-                <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256" />
-                <DigestValue>{}</DigestValue>
-            </Reference>
-        </SignedInfo>"###,
+    format!(
+        "<SignedInfo><CanonicalizationMethod Algorithm=\"http://www.w3.org/TR/2001/REC-xml-c14n-20010315\"></CanonicalizationMethod><SignatureMethod Algorithm=\"{}\"></SignatureMethod><Reference URI=\"\"><Transforms><Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"></Transform><Transform Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"></Transform></Transforms><DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"></DigestMethod><DigestValue>{}</DigestValue></Reference><Reference URI=\"#SignedProperties\" Type=\"http://uri.etsi.org/01903#SignedProperties\"><Transforms><Transform Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"></Transform></Transforms><DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"></DigestMethod><DigestValue>{}</DigestValue></Reference></SignedInfo>",
         algorithm.uri(),
         digest_doc_b64,
         digest_signed_props_b64
-    );
-
-    compact_xml(&si)
-}
-
-fn canonicalize_signed_properties_in_qp(signed_props: &str) -> String {
-    let injected = signed_props.replacen(
-        "<xades:SignedProperties",
-        "<xades:SignedProperties xmlns:xades=\"http://uri.etsi.org/01903/v1.3.2#\"",
-        1,
-    );
-    canonicalize_common(&injected, true)
-}
-
-fn canonicalize_inclusive(s: &str) -> String {
-    let signedinfo_re = Regex::new(r"(?s)<SignedInfo").unwrap();
-    if signedinfo_re.is_match(s) {
-        let injected = s.replacen(
-            "<SignedInfo",
-            "<SignedInfo xmlns=\"http://www.w3.org/2000/09/xmldsig#\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\"",
-            1,
-        );
-        return canonicalize_common(&injected, false);
-    }
-
-    canonicalize_common(s, false)
-}
-
-fn canonicalize_common(s: &str, strip_unused: bool) -> String {
-    let mut out = s.trim().to_string();
-    if out.starts_with("<?xml")
-        && let Some(idx) = out.find("?>")
-    {
-        out = out[(idx + 2)..].trim().to_string();
-    }
-
-    let tag_re =
-        Regex::new(r#"<([^\s/>]+)((?:\s+[^\s=/>]+=(?:'[^']*'|"[^"]*"))*)\s*(/?)>"#).unwrap();
-    let attr_re = Regex::new(r#"([^\s=/>]+)=(?:'([^']*)'|"([^"]*)")"#).unwrap();
-
-    let normalized = tag_re.replace_all(&out, |caps: &regex::Captures| {
-        let name = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-        let attrs_block = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-        let self_close = caps.get(3).map(|m| m.as_str()).unwrap_or("");
-
-        let mut attrs: Vec<(String, String)> = Vec::new();
-        for ac in attr_re.captures_iter(attrs_block) {
-            let k = ac.get(1).map(|m| m.as_str()).unwrap_or("").to_string();
-            let v = ac
-                .get(2)
-                .or_else(|| ac.get(3))
-                .map(|m| m.as_str())
-                .unwrap_or("")
-                .to_string();
-
-            if strip_unused && (k == "xmlns:xsi" || k == "xmlns:xsd") {
-                continue;
-            }
-
-            attrs.push((k, v));
-        }
-
-        attrs.sort_by(|a, b| {
-            let a_ns = a.0.starts_with("xmlns");
-            let b_ns = b.0.starts_with("xmlns");
-            match (a_ns, b_ns) {
-                (true, true) => a.0.cmp(&b.0),
-                (true, false) => std::cmp::Ordering::Less,
-                (false, true) => std::cmp::Ordering::Greater,
-                (false, false) => a.0.cmp(&b.0),
-            }
-        });
-
-        let mut buf = String::new();
-        buf.push('<');
-        buf.push_str(name);
-        for (k, v) in attrs {
-            buf.push(' ');
-            buf.push_str(&k);
-            buf.push_str("=\"");
-            let escaped = v
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-                .replace('"', "&quot;");
-            buf.push_str(&escaped);
-            buf.push('"');
-        }
-
-        if !self_close.is_empty() {
-            buf.push_str("></");
-            buf.push_str(name);
-            buf.push('>');
-        } else {
-            buf.push('>');
-        }
-        buf
-    });
-
-    normalized.to_string()
-}
-
-fn remove_existing_signature(xml: &str) -> String {
-    if let Some(start) = xml.find("<Signature")
-        && let Some(end) = xml[start..].find("</Signature>")
-    {
-        let end_pos = start + end + "</Signature>".len();
-        let mut cleaned = String::with_capacity(xml.len() - (end_pos - start));
-        cleaned.push_str(&xml[..start]);
-        cleaned.push_str(&xml[end_pos..]);
-        return cleaned;
-    }
-    xml.to_string()
+    )
 }
 
 fn rsa_sha256_sign_b64(
@@ -388,182 +263,151 @@ fn ecdsa_sha256_sign_b64(
     Ok(general_purpose::STANDARD.encode(&raw))
 }
 
-fn sha256_b64(bytes: &[u8]) -> String {
-    let digest = hash(MessageDigest::sha256(), bytes).expect("sha256");
-    general_purpose::STANDARD.encode(digest)
-}
-
-fn compact_xml(s: &str) -> String {
-    let mut out = s.replace(['\r', '\t'], "");
-    let re_between = Regex::new(r">\s+<").unwrap();
-    out = re_between.replace_all(&out, "><").to_string();
-    out.trim().to_string()
+pub(crate) fn sha256_b64(bytes: &[u8]) -> String {
+    general_purpose::STANDARD.encode(openssl::sha::sha256(bytes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::client::xades::gen_selfsign_cert::gen_selfsign_cert;
-    use base64::engine::general_purpose;
+    use crate::client::xades::verify::verify_signature;
     use openssl::bn::BigNum;
     use openssl::ec::{EcGroup, EcKey};
     use openssl::nid::Nid;
-    use openssl::pkey::PKey;
     use openssl::rsa::Rsa;
 
-    #[test]
-    fn test_insert_signature_into_enveloped_basic() {
-        let xml = r#"<?xml version="1.0"?><Root><Child/></Root>"#;
-        let sig = "<Signature>SIG</Signature>";
-        let out = insert_signature_into_enveloped(xml, sig).expect("insert failed");
-        assert!(out.contains("<Signature>SIG</Signature>"));
-        let pos_sig = out.find("<Signature>").unwrap();
-        let pos_close = out.rfind("</Root>").unwrap();
-        assert!(pos_sig < pos_close);
-    }
-
-    #[test]
-    fn test_build_signed_properties_contains_expected() {
-        let pkcs12 =
-            gen_selfsign_cert("Jan", "Kowalski", "TST", "123", "CN=Test").expect("cert gen failed");
-        let cert = pkcs12.cert.as_ref().expect("missing cert");
-        let der = cert.to_der().expect("to_der failed");
-        let sp = build_signed_properties(cert, der).expect("build_signed_properties failed");
-        assert!(sp.contains("<xades:SignedProperties"));
-        assert!(sp.contains("<DigestValue"));
-    }
-
-    #[test]
-    fn test_build_signed_info_includes_digests() {
-        let si = build_signed_info(SignatureAlgorithm::RsaSha256, "DOC_DIGEST", "PROP_DIGEST");
-        assert!(si.contains("xmldsig-more#rsa-sha256"));
-        assert!(si.contains("DOC_DIGEST"));
-        assert!(si.contains("PROP_DIGEST"));
-        assert!(si.contains("<SignedInfo"));
-    }
-
-    #[test]
-    fn test_canonicalize_signed_properties_in_qp_adds_ns() {
-        let sp = r#"<xades:SignedProperties Id="SignedProperties"></xades:SignedProperties>"#;
-        let out = canonicalize_signed_properties_in_qp(sp);
-        assert!(out.contains("xmlns:xades=\"http://uri.etsi.org/01903/v1.3.2#\""));
-    }
-
-    #[test]
-    fn test_canonicalize_inclusive_adds_namespaces() {
-        let s = "<SignedInfo><Child/></SignedInfo>";
-        let out = canonicalize_inclusive(s);
-        assert!(out.contains("http://www.w3.org/2000/09/xmldsig#"));
-        assert!(out.contains("<SignedInfo"));
-    }
-
-    #[test]
-    fn test_canonicalize_common_strips_and_orders_attrs() {
-        let input = r#"<root xmlns:xsi="u" xmlns:xsd="v" b="2" a='1'/>"#;
-        let out = canonicalize_common(input, true);
-        assert!(!out.contains("xmlns:xsi"));
-        assert!(!out.contains("xmlns:xsd"));
-        assert!(out.contains("a=\"1\""));
-        assert!(out.contains("b=\"2\""));
-        assert!(out.contains("</root>"));
-    }
-
-    #[test]
-    fn test_remove_existing_signature() {
-        let xml = r#"<Root><Signature>ABC</Signature><Child/></Root>"#;
-        let cleaned = remove_existing_signature(xml);
-        assert!(!cleaned.contains("<Signature>ABC</Signature>"));
-        assert!(cleaned.contains("<Child/>"));
-    }
-
-    #[test]
-    fn test_rsa_sha256_sign_b64_and_decode() {
-        let rsa = Rsa::generate(2048).expect("rsa gen");
-        let pkey = PKey::from_rsa(rsa).expect("pkey");
-        let sig_b64 = rsa_sha256_sign_b64(pkey.as_ref(), b"hello world").expect("sign");
-        let sig = general_purpose::STANDARD
-            .decode(sig_b64)
-            .expect("base64 decode");
-        assert!(!sig.is_empty());
-    }
-
-    #[test]
-    fn test_ecdsa_sha256_signature_is_raw_r_s_and_verifies() {
-        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).expect("group");
-        let ec = EcKey::generate(&group).expect("ec gen");
-        let pkey = PKey::from_ec_key(ec.clone()).expect("pkey");
-        let algorithm = SignatureAlgorithm::for_key(pkey.as_ref()).expect("algorithm");
-        assert_eq!(
-            algorithm,
-            SignatureAlgorithm::EcdsaSha256 { field_bytes: 32 }
-        );
-
-        let sig_b64 = ecdsa_sha256_sign_b64(pkey.as_ref(), b"hello world", 32).expect("sign");
-        let raw = general_purpose::STANDARD.decode(sig_b64).expect("base64");
-        assert_eq!(raw.len(), 64, "r || s, 32 bytes each");
-        let r = BigNum::from_slice(&raw[..32]).expect("r");
-        let s = BigNum::from_slice(&raw[32..]).expect("s");
-        let sig = EcdsaSig::from_private_components(r, s).expect("sig");
-        let digest = hash(MessageDigest::sha256(), b"hello world").expect("digest");
-        assert!(sig.verify(&digest, &ec).expect("verify"));
-    }
-
-    #[test]
-    fn test_sign_with_ec_key_uses_ecdsa_method() {
-        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).expect("group");
-        let pkey = PKey::from_ec_key(EcKey::generate(&group).expect("ec")).expect("pkey");
-        let mut name = openssl::x509::X509NameBuilder::new().expect("name");
-        name.append_entry_by_text("CN", "Test EC").expect("cn");
+    pub(crate) fn pkcs12_for(pkey: &PKey<openssl::pkey::Private>) -> ParsedPkcs12_2 {
+        let mut name = openssl::x509::X509NameBuilder::new().unwrap();
+        name.append_entry_by_text("CN", "Test").unwrap();
+        name.append_entry_by_text("O", "Zażółć & <Co>").unwrap();
         let name = name.build();
-        let mut builder = openssl::x509::X509Builder::new().expect("builder");
-        builder.set_version(2).expect("version");
-        builder.set_subject_name(&name).expect("subject");
-        builder.set_issuer_name(&name).expect("issuer");
-        builder.set_pubkey(&pkey).expect("pubkey");
+        let mut builder = openssl::x509::X509Builder::new().unwrap();
+        builder.set_version(2).unwrap();
+        builder.set_subject_name(&name).unwrap();
+        builder.set_issuer_name(&name).unwrap();
+        builder.set_pubkey(pkey).unwrap();
+        let serial = BigNum::from_hex_str("01C40634A92F04B2").unwrap();
         builder
-            .set_not_before(&openssl::asn1::Asn1Time::days_from_now(0).expect("time"))
-            .expect("not before");
+            .set_serial_number(&serial.to_asn1_integer().unwrap())
+            .unwrap();
         builder
-            .set_not_after(&openssl::asn1::Asn1Time::days_from_now(1).expect("time"))
-            .expect("not after");
+            .set_not_before(&openssl::asn1::Asn1Time::days_from_now(0).unwrap())
+            .unwrap();
         builder
-            .sign(&pkey, MessageDigest::sha256())
-            .expect("self-sign");
-        let cert = builder.build();
-        let pkcs12 = openssl::pkcs12::Pkcs12::builder()
-            .name("ec")
-            .pkey(&pkey)
-            .cert(&cert)
+            .set_not_after(&openssl::asn1::Asn1Time::days_from_now(1).unwrap())
+            .unwrap();
+        builder.sign(pkey, MessageDigest::sha256()).unwrap();
+        openssl::pkcs12::Pkcs12::builder()
+            .name("t")
+            .pkey(pkey)
+            .cert(&builder.build())
             .build2("pw")
-            .expect("pkcs12")
+            .unwrap()
             .parse2("pw")
-            .expect("parse");
+            .unwrap()
+    }
 
-        let signed = sign("<Envelope><Data>hello</Data></Envelope>", &pkcs12).expect("sign");
-        assert!(signed.contains("xmldsig-more#ecdsa-sha256"));
-        assert!(!signed.contains("rsa-sha256"));
+    const AUTH_REQUEST: &str = r#"<?xml version="1.0" encoding="utf-8"?><AuthTokenRequest xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="http://ksef.mf.gov.pl/auth/token/2.0"><Challenge>20250514-CR-226FB7B000-3ACF9BE4C0-10</Challenge><ContextIdentifier><Nip>6161425044</Nip></ContextIdentifier><SubjectIdentifierType>certificateSubject</SubjectIdentifierType></AuthTokenRequest>"#;
+
+    #[test]
+    fn rsa_and_ec_signatures_verify_completely() {
+        let rsa = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let ec = PKey::from_ec_key(
+            EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
+        )
+        .unwrap();
+        for (key, method) in [(rsa, "rsa-sha256"), (ec, "ecdsa-sha256")] {
+            let signed = sign(AUTH_REQUEST, &pkcs12_for(&key)).unwrap();
+            assert!(signed.contains(method));
+            assert!(signed.starts_with("<?xml version=\"1.0\" encoding=\"utf-8\"?>"));
+            verify_signature(&signed).expect("signature verifies");
+        }
     }
 
     #[test]
-    fn test_sha256_b64_of_empty() {
-        let empty_b64 = sha256_b64(b"");
-        assert_eq!(empty_b64, "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=");
+    fn tampering_is_detected() {
+        let key = PKey::from_ec_key(
+            EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
+        )
+        .unwrap();
+        let signed = sign(AUTH_REQUEST, &pkcs12_for(&key)).unwrap();
+        for (from, to) in [
+            ("<Nip>6161425044</Nip>", "<Nip>5261234567</Nip>"),
+            (
+                "certificateSubject</SubjectIdentifierType>",
+                "certificateFingerprint</SubjectIdentifierType>",
+            ),
+            ("<xades:SigningTime>2", "<xades:SigningTime>1"),
+        ] {
+            let tampered = signed.replacen(from, to, 1);
+            assert_ne!(tampered, signed, "{from}");
+            assert!(verify_signature(&tampered).is_err(), "{from}");
+        }
     }
 
     #[test]
-    fn test_compact_xml_whitespace_between_tags() {
-        let input = "<a>\n   <b> x </b>\n</a>";
-        let out = compact_xml(input);
-        assert_eq!(out, "<a><b> x </b></a>");
-    }
-
-    #[test]
-    fn test_sign_integration_generates_signature() {
+    fn signed_documents_and_dtds_are_rejected() {
         let pkcs12 =
-            gen_selfsign_cert("Jan", "Kowalski", "TST", "123", "CN=Test").expect("cert gen failed");
-        let xml = r#"<Envelope><Data>hello</Data></Envelope>"#;
-        let signed = sign(xml, &pkcs12).expect("sign failed");
-        assert!(signed.contains("<Signature"));
-        assert!(signed.contains("<Data>hello</Data>"));
+            gen_selfsign_cert("Jan", "Kowalski", "TNPL", "6161425044", "Jan Kowalski").unwrap();
+        let signed = sign(AUTH_REQUEST, &pkcs12).unwrap();
+        assert!(sign(&signed, &pkcs12).is_err(), "re-signing is refused");
+        let dtd = r#"<!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]><r>&x;</r>"#;
+        assert!(sign(dtd, &pkcs12).is_err());
+    }
+
+    #[test]
+    fn signature_goes_into_empty_root_too() {
+        let pkcs12 =
+            gen_selfsign_cert("Jan", "Kowalski", "TNPL", "6161425044", "Jan Kowalski").unwrap();
+        let signed = sign("<Root a=\"1\"/>", &pkcs12).unwrap();
+        assert!(signed.starts_with("<Root a=\"1\"><Signature"));
+        assert!(signed.ends_with("</Signature></Root>"));
+        verify_signature(&signed).unwrap();
+    }
+
+    #[test]
+    fn ecdsa_signature_is_raw_r_s() {
+        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+        let ec = EcKey::generate(&group).unwrap();
+        let pkey = PKey::from_ec_key(ec.clone()).unwrap();
+        let raw = general_purpose::STANDARD
+            .decode(ecdsa_sha256_sign_b64(pkey.as_ref(), b"hello", 32).unwrap())
+            .unwrap();
+        assert_eq!(raw.len(), 64);
+        let sig = EcdsaSig::from_private_components(
+            BigNum::from_slice(&raw[..32]).unwrap(),
+            BigNum::from_slice(&raw[32..]).unwrap(),
+        )
+        .unwrap();
+        assert!(sig.verify(&openssl::sha::sha256(b"hello"), &ec).unwrap());
+    }
+
+    #[test]
+    fn sha256_of_empty() {
+        assert_eq!(
+            sha256_b64(b""),
+            "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+        );
+    }
+
+    /// Writes RSA and EC signed samples (and tampered copies) for the independent verifier
+    /// `scripts/verify_xades.py`. Run on demand:
+    /// `KSEF_XADES_SAMPLE_DIR=dir cargo test --lib write_signed_samples -- --ignored`.
+    #[test]
+    #[ignore]
+    fn write_signed_samples() {
+        let dir = std::env::var("KSEF_XADES_SAMPLE_DIR").expect("KSEF_XADES_SAMPLE_DIR");
+        let rsa = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+        let ec = PKey::from_ec_key(
+            EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
+        )
+        .unwrap();
+        for (name, key) in [("rsa", rsa), ("ec", ec)] {
+            let signed = sign(AUTH_REQUEST, &pkcs12_for(&key)).unwrap();
+            std::fs::write(format!("{dir}/signed-{name}.xml"), &signed).unwrap();
+            let tampered = signed.replacen("<Nip>6161425044</Nip>", "<Nip>5261234567</Nip>", 1);
+            std::fs::write(format!("{dir}/tampered-{name}.xml"), tampered).unwrap();
+        }
     }
 }

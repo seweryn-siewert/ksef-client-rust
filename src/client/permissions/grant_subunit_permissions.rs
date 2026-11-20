@@ -1,7 +1,8 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
+use crate::client::ident::{IdentifierKind, normalize_internal_id, validate};
 use crate::client::permissions::get_operation_status::{
-    OperationStatusResponse, get_operation_status,
+    OperationStatusResponse, wait_for_operation,
 };
 use crate::client::routes;
 use serde::{Deserialize, Serialize};
@@ -112,13 +113,18 @@ pub struct SubunitContextIdentifier {
 }
 
 impl SubunitContextIdentifier {
-    fn normalize(&mut self) {
-        if let SubunitContextIdentifierType::InternalId = self.identifier_type {
-            if !self.value.contains('-') && self.value.len() > 10 {
-                let (parent, rest) = self.value.split_at(10);
-                self.value = format!("{}-{}", parent, rest);
+    /// Validates the identifier; an internal identifier given as 15 digits gets its canonical
+    /// `NIP-NNNNN` form. Nothing else is rewritten.
+    fn normalize(&mut self) -> Result<(), KsefError> {
+        match self.identifier_type {
+            SubunitContextIdentifierType::InternalId => {
+                self.value = normalize_internal_id("context_identifier.value", &self.value)?;
+            }
+            SubunitContextIdentifierType::Nip => {
+                validate("context_identifier.value", IdentifierKind::Nip, &self.value)?;
             }
         }
+        Ok(())
     }
 }
 
@@ -204,101 +210,24 @@ pub async fn grant_subunit_permissions(
     client: &KsefClient,
     request: GrantSubunitPermissionsRequest,
 ) -> Result<OperationStatusResponse, KsefError> {
-    let url = client.url_for(routes::PERMISSIONS_SUBUNITS_GRANTS_PATH);
-    let access_token = KsefClient::secret_str(&client.access_token.access_token);
+    let url = client.api_url(routes::PERMISSIONS_SUBUNITS_GRANTS_PATH, &[])?;
+    let access_token = client.bearer()?;
 
     let mut req_to_send = request.clone();
-    req_to_send.context_identifier.normalize();
+    req_to_send.context_identifier.normalize()?;
 
     let resp = client
-        .client
-        .post(&url)
-        .header("Accept", "application/json")
-        .bearer_auth(access_token)
-        .json(&req_to_send)
-        .send()
-        .await
-        .map_err(KsefError::RequestError)?;
+        .send(
+            client
+                .api()
+                .post(url)
+                .header("Accept", "application/json")
+                .bearer_auth(access_token)
+                .json(&req_to_send),
+        )
+        .await?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
+    let parsed: GrantSubunitPermissionsResponse = client.read_json(resp).await?;
 
-    let mut parsed: GrantSubunitPermissionsResponse =
-        resp.json().await.map_err(KsefError::RequestError)?;
-
-    let max_attempts: usize = 10;
-    let mut attempt: usize = 0;
-    loop {
-        let op_status = get_operation_status(client, &parsed.reference_number).await?;
-
-        if let Some(code) = op_status.status_code() {
-            if code == 200 {
-                return Ok(op_status);
-            }
-
-            if code != 100 {
-                if code == 410 {
-                    if let SubunitContextIdentifierType::InternalId =
-                        request.context_identifier.identifier_type
-                    {
-                        let original_ctx = &request.context_identifier.value;
-                        if original_ctx.len() >= 10 {
-                            let parent_nip = original_ctx.chars().take(10).collect::<String>();
-                            let mut retry_req = request.clone();
-                            retry_req.context_identifier = SubunitContextIdentifier {
-                                identifier_type: SubunitContextIdentifierType::Nip,
-                                value: parent_nip,
-                            };
-                            let retry_resp = client
-                                .client
-                                .post(&url)
-                                .header("Accept", "application/json")
-                                .bearer_auth(access_token)
-                                .json(&retry_req)
-                                .send()
-                                .await
-                                .map_err(KsefError::RequestError)?;
-
-                            let retry_status = retry_resp.status();
-                            if !retry_status.is_success() {
-                                let body = retry_resp.text().await.unwrap_or_default();
-                                return Err(KsefError::from_api_response(
-                                    retry_status.as_u16(),
-                                    body,
-                                ));
-                            }
-                            let new_parsed: GrantSubunitPermissionsResponse =
-                                retry_resp.json().await.map_err(KsefError::RequestError)?;
-                            parsed = new_parsed;
-                            attempt = 0;
-                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                            continue;
-                        }
-                    }
-                }
-                let message = op_status
-                    .status_message()
-                    .unwrap_or_else(|| op_status.raw.to_string());
-                return Err(KsefError::ApplicationError(code as i32, message));
-            }
-        } else {
-            return Err(KsefError::InvalidResponse(format!(
-                "Unexpected operation status payload: {}",
-                op_status.raw
-            )));
-        }
-
-        attempt += 1;
-        if attempt >= max_attempts {
-            return Err(KsefError::Unexpected(format!(
-                "Operation status polling timed out after {} attempts",
-                max_attempts
-            )));
-        }
-
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    }
+    wait_for_operation(client, &parsed.reference_number).await
 }

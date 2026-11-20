@@ -75,7 +75,7 @@ You can also work with the individual building blocks directly:
 use ksef_client::types::ReferenceNumber;
 
 let zip = create_zip(&invoices)?;
-let parts = split_zip(&zip.content, 50 * 1024 * 1024); // default chunking
+let parts = split_zip(&zip.content, 50 * 1024 * 1024)?; // default chunking
 let enc = client.generate_encryption_data().await?;
 let encrypted = encrypt_zip_parts(&parts, &enc.symmetric_key, &enc.initialization_vector)?;
 
@@ -88,5 +88,16 @@ let open_req = OpenBatchSessionRequestBuilder::new()
 
 let response = client.open_batch_session(open_req, None, None, None).await?;
 client.upload_batch_parts(&response, &encrypted).await?;
-client.close_batch_session(ReferenceNumber::new(response.reference_number.as_str())).await?;
+client.close_batch_session(ReferenceNumber::new(response.reference_number.as_str())?).await?;
 ```
+
+## Part transfer and reconciliation (2.0)
+
+- `split_zip(content, max)` splits the ZIP so that every part is at most `max` bytes **after
+  encryption** (AES-CBC adds up to 16 bytes); `max` below 16 is rejected.
+- Parts are sent with a separate HTTP client without the token, cookies or default headers. The
+  manifest URL must satisfy the `TransportPolicy` (HTTPS, allowed host, no local networks);
+  manifest headers cannot set `Authorization`, `Cookie`, `Host` etc. The whole manifest is checked
+  before the first transfer.
+- An error is `KsefError::Operation` with the stage (`OpenBatchSession`, `UploadBatchPart`,
+  `CloseBatchSession`), the session reference number and the parts uploaded so far.

@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use secrecy::Secret;
 use serde::Deserialize;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AccessTokens {
     pub access_token: Secret<String>,
     pub access_token_valid_until: DateTime<Utc>,
@@ -13,6 +13,21 @@ pub struct AccessTokens {
     pub refresh_token_valid_until: DateTime<Utc>,
     /// Reference number of the authentication operation these tokens were redeemed for.
     pub authentication_reference_number: String,
+}
+
+impl std::fmt::Debug for AccessTokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccessTokens")
+            .field("access_token", &"[redacted]")
+            .field("access_token_valid_until", &self.access_token_valid_until)
+            .field("refresh_token", &"[redacted]")
+            .field("refresh_token_valid_until", &self.refresh_token_valid_until)
+            .field(
+                "authentication_reference_number",
+                &self.authentication_reference_number,
+            )
+            .finish()
+    }
 }
 
 impl Default for AccessTokens {
@@ -49,26 +64,18 @@ struct TokenObject {
 }
 
 pub async fn get_access_token(client: &KsefClient) -> Result<AccessTokens, KsefError> {
-    let url = client.url_for(routes::AUTH_TOKEN_REDEEM_PATH);
-
-    let resp = client
-        .client
-        .post(&url)
-        .header("Accept", "application/json")
-        .bearer_auth(KsefClient::secret_str(
-            &client.auth_token.authentication_token,
-        ))
-        .send()
-        .await
-        .map_err(KsefError::RequestError)?;
-
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
-
-    let parsed: TokenResponse = resp.json().await.map_err(KsefError::RequestError)?;
+    let url = client.api_url(routes::AUTH_TOKEN_REDEEM_PATH, &[])?;
+    let parsed: TokenResponse = client
+        .send_json(
+            client
+                .api()
+                .post(url)
+                .header("Accept", "application/json")
+                .bearer_auth(KsefClient::secret_str(
+                    &client.auth_token.authentication_token,
+                )),
+        )
+        .await?;
 
     Ok(AccessTokens {
         access_token: Secret::new(parsed.access_token_obj.token),
@@ -80,23 +87,16 @@ pub async fn get_access_token(client: &KsefClient) -> Result<AccessTokens, KsefE
 }
 
 pub async fn refresh_access_token(client: &KsefClient) -> Result<AccessTokens, KsefError> {
-    let url = client.url_for(routes::AUTH_TOKEN_REFRESH_PATH);
-    let resp = client
-        .client
-        .post(&url)
-        .header("Accept", "application/json")
-        .bearer_auth(KsefClient::secret_str(&client.access_token.refresh_token))
-        .send()
-        .await
-        .map_err(KsefError::RequestError)?;
-
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
-
-    let parsed: RefreshTokenResponse = resp.json().await.map_err(KsefError::RequestError)?;
+    let url = client.api_url(routes::AUTH_TOKEN_REFRESH_PATH, &[])?;
+    let parsed: RefreshTokenResponse = client
+        .send_json(
+            client
+                .api()
+                .post(url)
+                .header("Accept", "application/json")
+                .bearer_auth(KsefClient::secret_str(&client.access_token.refresh_token)),
+        )
+        .await?;
 
     Ok(AccessTokens {
         access_token: Secret::new(parsed.access_token_obj.token),
@@ -143,13 +143,16 @@ mod tests {
 
     fn client() -> KsefClient {
         // Unroutable address: any request would fail.
-        KsefClient::new_with_base(
+        KsefClient::builder_with_base(
             "http://127.0.0.1:9",
             ContextIdentifier {
                 id_type: ContextIdentifierType::Nip,
                 value: "1111111111".to_string(),
             },
         )
+        .transport_policy(crate::client::http::TransportPolicy::local_testing())
+        .build()
+        .unwrap()
     }
 
     #[tokio::test]

@@ -4,7 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 1.0.x | yes |
+| 2.0.x | yes |
+| 1.0.x | no — security fixes are only in 2.0 (see `docs/migration-2.0.en.md`) |
 | < 1.0 (pengwius/ksef-client-rust) | no — use the original repository |
 
 ## Reporting a vulnerability

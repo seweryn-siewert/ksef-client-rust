@@ -47,13 +47,13 @@ pub async fn get_active_sessions(
     client: &KsefClient,
     continuation_token: Option<&str>,
 ) -> Result<QuerySessionsResponse, KsefError> {
-    let url = client.url_for(routes::AUTH_SESSIONS_PATH);
+    let url = client.api_url(routes::AUTH_SESSIONS_PATH, &[])?;
 
-    let access_token = KsefClient::secret_str(&client.access_token.access_token);
+    let access_token = client.bearer()?;
 
     let mut req = client
-        .client
-        .get(&url)
+        .api()
+        .get(url)
         .header("Accept", "application/json")
         .bearer_auth(access_token);
 
@@ -61,14 +61,8 @@ pub async fn get_active_sessions(
         req = req.header("x-continuation-token", token);
     }
 
-    let resp = req.send().await.map_err(KsefError::RequestError)?;
+    let resp = client.send(req).await?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
-
-    let parsed: QuerySessionsResponse = resp.json().await.map_err(KsefError::RequestError)?;
+    let parsed: QuerySessionsResponse = client.read_json(resp).await?;
     Ok(parsed)
 }

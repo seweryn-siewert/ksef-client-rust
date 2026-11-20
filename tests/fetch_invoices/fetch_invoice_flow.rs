@@ -10,7 +10,7 @@ use std::io::Read;
 #[tokio::test]
 async fn test_fetch_invoice_flow() {
     let client = common::authorize_client().await;
-    let nip = client.context.value.clone();
+    let nip = client.context().value.clone();
     let nip = nip.as_str();
 
     let online_session_invoice_xml: String = common::generate_fa2_invoice(nip).await;
@@ -128,19 +128,22 @@ async fn test_fetch_invoice_flow() {
     }
 
     let fetch_resp = client
-        .fetch_invoice(KsefNumber::new(ksef_number))
+        .fetch_invoice(KsefNumber::new(ksef_number).expect("KSeF number"))
         .await
         .expect("Failed to fetch invoice content");
 
     println!("Fetched invoice content size: {}", fetch_resp.content.len());
-    println!("Fetched invoice hash: {}", fetch_resp.hash);
+    println!(
+        "Fetched invoice hash verified: {}",
+        fetch_resp.hash.is_some()
+    );
 
     assert!(
         !fetch_resp.content.is_empty(),
         "Invoice content should not be empty"
     );
     assert!(
-        !fetch_resp.hash.is_empty(),
+        fetch_resp.hash.is_some(),
         "Invoice hash should not be empty"
     );
 

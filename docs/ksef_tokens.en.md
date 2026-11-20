@@ -32,7 +32,9 @@ let description = "My token description";
 let ksef_token = match client.new_ksef_token(true, permissions, description).await {
     Ok(token) => {
         use secrecy::ExposeSecret;
-        println!("    KSeF Token: {}", token.token.expose_secret());
+        // Do not print the token: keep it in a secret store (e.g. a password manager or an
+        // environment variable set by the deployment system).
+        println!("    KSeF token created, reference number: {}", token.reference_number);
         token
     }
     Err(e) => {
@@ -87,7 +89,7 @@ match client.get_ksef_tokens().await {
 ```rust
 use ksef_client::types::ReferenceNumber;
 
-let ksef_token_reference_number = ReferenceNumber::new(ksef_token.reference_number.clone());
+let ksef_token_reference_number = ReferenceNumber::new(ksef_token.reference_number.clone())?;
 
 match client.get_ksef_token_status(&ksef_token_reference_number).await {
     Ok(token_status) => {
@@ -110,7 +112,7 @@ Tokens that are no longer needed or have been compromised should be revoked.
 ```rust
 use ksef_client::types::ReferenceNumber;
 
-let ksef_token_reference_number = ReferenceNumber::new(ksef_token.reference_number.clone());
+let ksef_token_reference_number = ReferenceNumber::new(ksef_token.reference_number.clone())?;
 
 match client.revoke_ksef_token(&ksef_token_reference_number).await {
     Ok(()) => {
@@ -148,7 +150,7 @@ async fn token_lifecycle_example(client: &mut KsefClient) -> Result<(), Box<dyn 
     };
 
     let new_token = client.new_ksef_token(false, permissions, "Test lifecycle token").await?; // false - do not load as active auth token for this session
-    println!("   Generated token: {}", new_token.token.expose_secret());
+    println!("   Token generated (value not printed).");
     println!("   Reference number: {}", new_token.reference_number);
 
     // 2. Check status of newly created token

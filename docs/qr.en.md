@@ -21,13 +21,13 @@ let context = ContextIdentifier {
     value: "5261234567".to_string(), // your NIP
 };
     
-let client = KsefClient::new(Environment::Test, context);
+let client = KsefClient::new(Environment::Test, context)?;
 
 let seller_nip = "5261234567";
 let issue_date = "07-03-2026";
 let invoice_hash_b64 = "s8N6RaQsc8Fd19z...";
 
-let url = client.build_invoice_verification_url(seller_nip, issue_date, invoice_hash_b64);
+let url = client.build_invoice_verification_url(seller_nip, issue_date, invoice_hash_b64)?;
 println!("Invoice QR URL: {}", url);
 ```
 

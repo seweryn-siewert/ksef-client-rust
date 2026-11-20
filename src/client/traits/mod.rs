@@ -12,4 +12,3 @@ pub use certificates::KsefCertificates;
 pub use invoices::KsefInvoices;
 pub use sessions::KsefSessions;
 pub use tokens::KsefTokens;
-pub use utils::KsefUtils;

@@ -1,7 +1,7 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
 use crate::client::permissions::get_operation_status::{
-    OperationStatusResponse, get_operation_status,
+    OperationStatusResponse, wait_for_operation,
 };
 use crate::client::routes;
 use serde::{Deserialize, Serialize};
@@ -114,76 +114,21 @@ pub async fn grant_authorization_permissions(
     client: &KsefClient,
     request: GrantAuthorizationPermissionsRequest,
 ) -> Result<OperationStatusResponse, KsefError> {
-    let url = client.url_for(routes::PERMISSIONS_AUTHORIZATIONS_GRANTS_PATH);
-    let access_token = KsefClient::secret_str(&client.access_token.access_token);
+    let url = client.api_url(routes::PERMISSIONS_AUTHORIZATIONS_GRANTS_PATH, &[])?;
+    let access_token = client.bearer()?;
 
     let resp = client
-        .client
-        .post(&url)
-        .header("Accept", "application/json")
-        .bearer_auth(access_token)
-        .json(&request)
-        .send()
-        .await
-        .map_err(KsefError::RequestError)?;
+        .send(
+            client
+                .api()
+                .post(url)
+                .header("Accept", "application/json")
+                .bearer_auth(access_token)
+                .json(&request),
+        )
+        .await?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
+    let parsed: GrantAuthorizationPermissionsResponse = client.read_json(resp).await?;
 
-    let parsed: GrantAuthorizationPermissionsResponse =
-        resp.json().await.map_err(KsefError::RequestError)?;
-
-    let max_attempts: usize = 10;
-    let mut attempt: usize = 0;
-    loop {
-        match get_operation_status(client, &parsed.reference_number).await {
-            Ok(op_status) => {
-                if let Some(code) = op_status.status_code() {
-                    if code != 100 {
-                        if code == 200 {
-                            return Ok(op_status);
-                        } else {
-                            let message = op_status
-                                .status_message()
-                                .unwrap_or_else(|| op_status.raw.to_string());
-                            return Err(KsefError::ApplicationError(code as i32, message));
-                        }
-                    }
-                } else {
-                    return Err(KsefError::InvalidResponse(format!(
-                        "Unexpected operation status payload: {}",
-                        op_status.raw
-                    )));
-                }
-            }
-            Err(err) => {
-                return Err(err);
-            }
-        }
-
-        attempt += 1;
-        if attempt >= max_attempts {
-            let final_status = get_operation_status(client, &parsed.reference_number).await?;
-            if let Some(code) = final_status.status_code() {
-                if code == 200 {
-                    return Ok(final_status);
-                } else {
-                    let message = final_status
-                        .status_message()
-                        .unwrap_or_else(|| final_status.raw.to_string());
-                    return Err(KsefError::ApplicationError(code as i32, message));
-                }
-            } else {
-                return Err(KsefError::InvalidResponse(format!(
-                    "Unexpected operation status payload on final attempt: {}",
-                    final_status.raw
-                )));
-            }
-        }
-
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    }
+    wait_for_operation(client, &parsed.reference_number).await
 }

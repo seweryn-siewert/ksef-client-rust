@@ -525,19 +525,13 @@ pub async fn fetch_invoice_metadata(
     client: &KsefClient,
     request: FetchInvoiceMetadataRequest,
 ) -> Result<FetchInvoiceMetadataResponse, KsefError> {
-    let url = client.url_for(routes::INVOICES_QUERY_METADATA_PATH);
-    let http = &client.client;
+    let url = client.api_url(routes::INVOICES_QUERY_METADATA_PATH, &[])?;
 
-    let token = KsefClient::secret_str(&client.access_token.access_token);
-    if token.is_empty() {
-        return Err(KsefError::ApplicationError(
-            0,
-            "No access token available. Please authenticate and redeem token first.".to_string(),
-        ));
-    }
+    let token = client.bearer()?;
 
-    let mut req = http
-        .post(&url)
+    let mut req = client
+        .api()
+        .post(url)
         .header("Accept", "application/json")
         .bearer_auth(token);
 
@@ -548,17 +542,9 @@ pub async fn fetch_invoice_metadata(
         req = req.query(&[("pageSize", size)]);
     }
 
-    let resp = req.json(&request.query).send().await?;
+    let resp = client.send(req.json(&request.query)).await?;
 
-    let status = resp.status();
-
-    if !status.is_success() {
-        let code = status.as_u16();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(code, body));
-    }
-
-    let parsed: FetchInvoiceMetadataResponse = resp.json().await?;
+    let parsed: FetchInvoiceMetadataResponse = client.read_json(resp).await?;
 
     Ok(parsed)
 }

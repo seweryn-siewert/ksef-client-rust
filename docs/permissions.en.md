@@ -369,3 +369,13 @@ match client.grant_eu_entity_representative_permissions(request).await {
     Err(e) => eprintln!("Error: {:?}", e),
 }
 ```
+
+## Operation result and retries (2.0)
+
+Granting and revoking permissions is asynchronous: the library waits for the operation status
+within a limit of attempts and time (`PollPolicy`). A status other than 200 (e.g. 410 —
+"identifiers incompatible or in a wrong relation") ends with `KsefError::PermissionOperationFailed`
+carrying the operation reference number. The library never resubmits an operation with changed
+parameters: whether to file a new request is the application's decision. An interrupted wait
+gives `KsefError::Operation` with stage `WaitForPermissionOperation` and the reference number, so
+the status can be checked later.

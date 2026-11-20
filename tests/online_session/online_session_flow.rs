@@ -33,13 +33,13 @@ async fn test_online_session_flow() {
         "Session reference number should not be empty"
     );
 
-    let issuer_nip = client.context.value.clone();
+    let issuer_nip = client.context().value.clone();
     let issuer_nip = issuer_nip.as_str();
     let invoice_xml: String = common::generate_fa2_invoice(issuer_nip).await;
 
     let send_result = client
         .send_invoice(
-            ReferenceNumber::new(&response.reference_number),
+            ReferenceNumber::new(&response.reference_number).expect("reference number"),
             invoice_xml.as_bytes(),
             &encryption_data,
         )
@@ -54,8 +54,8 @@ async fn test_online_session_flow() {
 
     let status = client
         .get_invoice_status(
-            ReferenceNumber::new(&response.reference_number),
-            ReferenceNumber::new(&invoice_reference_number),
+            ReferenceNumber::new(&response.reference_number).expect("reference number"),
+            ReferenceNumber::new(&invoice_reference_number).expect("reference number"),
         )
         .await
         .expect("Failed to get invoice status");
@@ -65,7 +65,9 @@ async fn test_online_session_flow() {
     assert!(status.invoice_status.code == 200);
 
     match client
-        .close_online_session(ReferenceNumber::new(&response.reference_number))
+        .close_online_session(
+            ReferenceNumber::new(&response.reference_number).expect("reference number"),
+        )
         .await
     {
         Ok(()) => {}
@@ -79,7 +81,7 @@ async fn test_online_session_flow() {
 async fn test_submit_online_automated() {
     let client: ksef_client::KsefClient = common::authorize_client().await;
 
-    let issuer_nip = client.context.value.clone();
+    let issuer_nip = client.context().value.clone();
     let issuer_nip = issuer_nip.as_str();
     let invoice_xml: String = common::generate_fa2_invoice(issuer_nip).await;
 

@@ -1,5 +1,5 @@
 use crate::client::KsefClient;
-use crate::client::error::KsefError;
+use crate::client::error::{KnownReferences, KsefError, OperationStage};
 use crate::client::online_session::close_online_session::close_online_session;
 use crate::client::online_session::encryption::generate_encryption_data;
 use crate::client::online_session::open_online_session::{
@@ -52,9 +52,23 @@ pub async fn submit_online_with_mode(
 
     let request = builder.build()?;
 
-    let session_response = open_online_session(client, request).await?;
-    let session_reference_number = ReferenceNumber::new(session_response.reference_number);
+    let session_response = open_online_session(client, request).await.map_err(|e| {
+        e.at(
+            OperationStage::OpenOnlineSession,
+            KnownReferences::default(),
+        )
+    })?;
+    let mut references = KnownReferences {
+        session_reference_number: Some(session_response.reference_number.clone()),
+        ..Default::default()
+    };
+    let session_reference_number = ReferenceNumber::new(session_response.reference_number)
+        .map_err(|e| {
+            KsefError::from(e).at(OperationStage::OpenOnlineSession, references.clone())
+        })?;
 
+    // An error here leaves the invoice state unknown: it may have been accepted. Check the
+    // session's invoice list before sending it again.
     let send_result = send_invoice_with_mode(
         client,
         &session_reference_number,
@@ -62,10 +76,16 @@ pub async fn submit_online_with_mode(
         &encryption_data,
         offline_mode,
     )
-    .await?;
-    let invoice_reference_number = ReferenceNumber::new(send_result.reference_number);
+    .await
+    .map_err(|e| e.at(OperationStage::SendInvoice, references.clone()))?;
+    references.invoice_reference_number = Some(send_result.reference_number.clone());
+    let invoice_reference_number = ReferenceNumber::new(send_result.reference_number)
+        .map_err(|e| KsefError::from(e).at(OperationStage::SendInvoice, references.clone()))?;
 
-    close_online_session(client, &session_reference_number).await?;
+    // The invoice was accepted for processing; only closing failed. Do not resend it.
+    close_online_session(client, &session_reference_number)
+        .await
+        .map_err(|e| e.at(OperationStage::CloseOnlineSession, references.clone()))?;
 
     Ok(OnlineSubmissionResult {
         session_reference_number,

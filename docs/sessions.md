@@ -38,7 +38,7 @@ Funkcja `revoke_session` unieważnia wskazaną sesję na podstawie numeru refere
 ```rust
 use ksef_client::types::ReferenceNumber;
 
-let ref_num = ReferenceNumber::new("session_reference_number");
+let ref_num = ReferenceNumber::new("session_reference_number")?;
 
 match client.revoke_session(ref_num).await {
     Ok(()) => println!("Session revoked successfully"),

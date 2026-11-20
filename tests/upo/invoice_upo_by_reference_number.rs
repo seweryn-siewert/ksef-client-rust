@@ -8,7 +8,7 @@ use openssl::sha::sha256;
 #[tokio::test]
 async fn integration_upo_by_invoice_reference() {
     let client: KsefClient = common::authorize_client().await;
-    let seller_nip = client.context.value.clone();
+    let seller_nip = client.context().value.clone();
 
     let invoice_xml: String = common::generate_fa2_invoice(&seller_nip).await;
     let submit_result = client
@@ -45,15 +45,15 @@ async fn integration_upo_by_invoice_reference() {
         !upo_resp.content.is_empty(),
         "UPO content should not be empty"
     );
-    assert!(
-        !upo_resp.hash.is_empty(),
-        "x-ms-meta-hash header should be present"
-    );
+    let header_hash = upo_resp
+        .hash
+        .clone()
+        .expect("x-ms-meta-hash header should be present");
 
     let digest = sha256(upo_resp.content.as_bytes());
     let digest_b64 = general_purpose::STANDARD.encode(digest);
     assert_eq!(
-        digest_b64, upo_resp.hash,
+        digest_b64, header_hash,
         "UPO hash mismatch: computed vs header"
     );
 

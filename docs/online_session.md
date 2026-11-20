@@ -68,7 +68,7 @@ let request = OpenOnlineSessionRequestBuilder::new()
 // Przykład nadpisania: `client.open_online_session(request, Some("FA (3)"), Some("1-0E"), Some("FA")).await`
 // Aby zachować domyślne wartości buildera, przekaż `None` dla każdego z pól.
 let session_reference_number = match client.open_online_session(request, None, None, None).await {
-    Ok(response) => ReferenceNumber::new(response.reference_number),
+    Ok(response) => ReferenceNumber::new(response.reference_number)?,
     Err(error) => {
         eprintln!("Failed to open online session: {}", error);
         return;
@@ -87,7 +87,7 @@ let invoice_reference_number = match client.send_invoice(
     invoice_xml.as_bytes(),
     &encryption_data,
 ).await {
-    Ok(response) => ReferenceNumber::new(response.reference_number),
+    Ok(response) => ReferenceNumber::new(response.reference_number)?,
     Err(error) => {
         eprintln!("Failed to send invoice: {}", error);
         return;

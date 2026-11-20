@@ -9,7 +9,7 @@ QR codes and KSeF certificates.
 This is a fork of [pengwius/ksef-client-rust](https://github.com/pengwius/ksef-client-rust)
 with fixes needed for production use. The original has not been developed since March 2026.
 
-**Version 1.0.0 — as of November 2026.**
+**Version 2.0.0 — as of November 2026.** API changes since 1.0: [migration guide](docs/migration-2.0.en.md).
 
 ## What it is for
 
@@ -48,6 +48,7 @@ A typical invoice flow:
 | Access token redeemed once | `get_access_token()` after a successful `get_auth_status()` no longer fails with error 21301 |
 | XAdES with EC keys | ECDSA P-256 signature (`ecdsa-sha256`, `r‖s` value per RFC 4050) — certificates issued by the KSeF taxpayer application (Aplikacja Podatnika KSeF) have EC keys |
 | Offline mode | sending invoices issued offline (`offlineMode: true`): `submit_offline_invoice`, `send_invoice_with_mode` |
+| Security (2.0) | identifier validation and URLs built from segments; a separate part-transfer client without credentials, no API redirects, an allowed-host list and blocking of local networks; read limits for responses and archives; export verification (parts, sizes, SHA-256, `_metadata.json`) and sync state committed after validation; C14N/exc-C14N canonicalisation and full XAdES signature verification; permission operations are never resubmitted with other parameters; errors with stage and reference numbers; sanitized `Debug`/`Display` |
 | License | GPL-3.0-or-later (original: MIT) |
 
 ## Testing status (November 2026)
@@ -73,8 +74,11 @@ TEST environment.
 
 ## Known limitations
 
-- XML canonicalisation in the XAdES signature is simplified (based on regular expressions).
-  It works for KSeF authentication requests but is not a full C14N implementation.
+- The XAdES signature supports documents built by the library (no DTD, up to 1 MiB); an already
+  signed document is rejected (no counter-signatures).
+- The host of part-transfer URLs (batch session, export) on production is not described by the
+  API contract; the default allowed list is `*.mf.gov.pl` (see the
+  [migration guide](docs/migration-2.0.en.md#transport)).
 - The library does not build or validate FA(3) XML — that is the application's job.
 - KSeF tokens work until 31 December 2026; from 2027 only KSeF certificates can be used to
   log in.
@@ -101,7 +105,7 @@ use ksef_client::{
 };
 
 let context = ContextIdentifier { id_type: ContextIdentifierType::Nip, value: nip };
-let mut client = KsefClient::new(Environment::Test, context);
+let mut client = KsefClient::new(Environment::Test, context)?;
 
 // KSeF certificate (PKCS#12: key + certificate, RSA or EC P-256).
 client.xades.load_pkcs12(&std::fs::read("auth.p12")?, &password)?;
@@ -130,6 +134,7 @@ Details in the `docs/` directory:
 *   [QR Codes](docs/qr.en.md)
 *   [Peppol Service Providers](docs/peppol.en.md)
 *   [Official Receipt (UPO)](docs/upo.en.md)
+*   [Migrating from 1.0 to 2.0](docs/migration-2.0.en.md)
 
 Sources of truth for the API: [CIRFMF/ksef-api](https://github.com/CIRFMF/ksef-api),
 [CIRFMF/ksef-docs](https://github.com/CIRFMF/ksef-docs), schemas:
@@ -137,17 +142,25 @@ Sources of truth for the API: [CIRFMF/ksef-api](https://github.com/CIRFMF/ksef-a
 
 ## Security
 
-- The library **has not undergone an independent security audit**. It is distributed without
+- The library went through a code review and local security tests (November 2026; fixes in 2.0),
+  but **not** a formal independent audit. It is distributed without
   any warranty (GPL-3.0, sections 15–16).
-- Connections to KSeF: TLS via `rustls` (server certificate verification enabled), 30 s
-  timeout. Tokens and private keys are kept in the `Secret` type (they do not end up in logs via
-  `Debug`); the library does not print anything to the console.
+- Connections to KSeF: TLS via `rustls` (server certificate verification enabled), HTTPS only,
+  30 s timeout, redirects not followed. Part transfers use a separate client without credentials,
+  with an allowed-host list and blocking of local networks (also on DNS results).
+- Identifiers are validated before connecting; responses, error bodies and archives are read with
+  limits; downloaded data is verified (sizes, SHA-256).
+- Tokens and private keys are kept in `Secret`, the AES session key is zeroized (`zeroize`);
+  `Debug` and `Display` never show tokens, signed URLs or invoice content; the library prints
+  nothing to the console.
+- XAdES signature: C14N/exc-C14N canonicalisation, an XML parser without DTD or external entities
+  and with limits; signatures checked with an independent verifier (`scripts/verify_xades.py`,
+  libxml2 + `cryptography`).
 - No `unsafe` blocks in the code.
-- Dependencies checked against the OSV/RustSec database (16 November 2026): no known
-  vulnerabilities in `Cargo.lock`. Applications using the library have their own `Cargo.lock` —
-  check it regularly (e.g. `cargo audit`).
-- Known limitation: simplified XML canonicalisation in the XAdES signature (the library signs only
-  XML it builds itself).
+- Dependencies checked against the OSV/RustSec database (20 November 2026, 243 packages): no
+  vulnerabilities; one informational warning — `chrono` is marked unmaintained
+  (RUSTSEC-2026-0543, no fix; replacing it with `jiff`/`time` is a separate change). Applications
+  using the library have their own `Cargo.lock` — check it regularly (e.g. `cargo audit`).
 - Reporting vulnerabilities: see [`SECURITY.md`](SECURITY.md).
 
 ## License

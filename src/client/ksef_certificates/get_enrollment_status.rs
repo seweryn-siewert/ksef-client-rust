@@ -1,10 +1,10 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
+use crate::client::ident::IdentifierKind;
+use crate::client::param;
 use crate::client::routes;
-use secrecy::ExposeSecret;
-use serde::{Deserialize, Serialize};
 use chrono::{DateTime, Utc};
-use std::time::Duration;
+use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,44 +27,45 @@ pub async fn get_enrollment_status(
     client: &KsefClient,
     reference_number: &str,
 ) -> Result<EnrollmentStatusResponse, KsefError> {
-    let url = format!(
-        "{}{}",
-        client.url_for(routes::CERTIFICATES_ENROLLMENT_STATUS_PATH),
-        reference_number
-    );
+    let url = client.api_url(
+        routes::CERTIFICATE_ENROLLMENT,
+        &[param(
+            "reference_number",
+            IdentifierKind::ReferenceNumber,
+            reference_number,
+        )],
+    )?;
 
-    let access_token = client.access_token.access_token.expose_secret();
-    let timeout = Duration::from_secs(60);
-    let interval = Duration::from_secs(2);
+    let access_token = client.bearer()?;
+    let poll = client.poll_policy();
     let start = std::time::Instant::now();
+    let mut attempts = 0u32;
 
     loop {
-        if start.elapsed() > timeout {
-            return Err(KsefError::RuntimeError(
-                "Enrollment status polling timed out".to_string(),
-            ));
-        }
+        attempts += 1;
 
         let resp = client
-            .client
-            .get(&url)
-            .header("Accept", "application/json")
-            .bearer_auth(access_token)
-            .send()
-            .await
-            .map_err(KsefError::RequestError)?;
+            .send(
+                client
+                    .api()
+                    .get(url.clone())
+                    .header("Accept", "application/json")
+                    .bearer_auth(access_token),
+            )
+            .await?;
 
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(KsefError::from_api_response(status.as_u16(), body));
-        }
-
-        let parsed: EnrollmentStatusResponse =
-            resp.json().await.map_err(KsefError::RequestError)?;
+        let parsed: EnrollmentStatusResponse = client.read_json(resp).await?;
 
         if parsed.status.code == 100 {
-            sleep(interval).await;
+            if attempts >= poll.max_attempts || start.elapsed() + poll.interval > poll.max_elapsed {
+                return Err(KsefError::PollingBudgetExhausted {
+                    operation: "certificate enrollment",
+                    reference_number: reference_number.to_string(),
+                    attempts,
+                    elapsed: start.elapsed(),
+                });
+            }
+            sleep(poll.interval).await;
             continue;
         }
 

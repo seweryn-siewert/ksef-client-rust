@@ -25,7 +25,7 @@ let context = ContextIdentifier {
     id_type: ContextIdentifierType::Nip,
     value: "1234567890".to_string(),
 };
-let mut client = KsefClient::new(Environment::Test, context);
+let mut client = KsefClient::new(Environment::Test, context)?;
 
 // Budowa obiektu żądania
 let auth_request = client
@@ -100,7 +100,9 @@ Po pierwszym logowaniu podpisem XAdES można wygenerować długoterminowy token 
 let ksef_token = match client.new_ksef_token(true, Default::default(), "Test token").await {
     Ok(token) => {
         use secrecy::ExposeSecret;
-        println!("    KSeF Token: {}", token.token.expose_secret());
+        // Nie wypisuj tokena: zapisz go w magazynie sekretów (np. menedżer haseł, zmienna
+        // środowiskowa ustawiana przez system wdrożeniowy).
+        println!("    Token KSeF utworzony, numer referencyjny: {}", token.reference_number);
         token
     }
     Err(e) => {
@@ -126,13 +128,13 @@ let my_token = KsefToken {
 };
 
 // Załaduj token do stanu klienta
-client.load_ksef_token(my_token);
+client.load_ksef_token(my_token)?;
 
 match client.authenticate_by_ksef_token().await {
     Ok(()) => {
          use secrecy::ExposeSecret;
          let auth_token = client.auth_token();
-         println!("    Auth Token: {}", auth_token.authentication_token.expose_secret());
+         println!("    Token uwierzytelniający otrzymany (wartość nie jest wypisywana).");
     }
     Err(e) => {
         eprintln!("Unable to authenticate with KSeF token: {}", e);
@@ -185,7 +187,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         id_type: ContextIdentifierType::Nip,
         value: nip.to_string(),
     };
-    let mut client = KsefClient::new(Environment::Test, context);
+    let mut client = KsefClient::new(Environment::Test, context)?;
 
     // 1. Generujemy certyfikat self-signed (tylko do testów!)
     client.xades.gen_selfsign_cert(
@@ -208,7 +210,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 5. Czekanie na zakończenie procesu logowania (get_auth_status odpytuje cyklicznie)
     if client.get_auth_status().await? {
         println!("Zalogowano pomyślnie przez XAdES.");
-        println!("Access Token: {}", client.access_token().access_token.expose_secret());
+        println!("Token dostępu ważny do: {}", client.access_token().access_token_valid_until);
     } else {
         println!("Błąd logowania.");
         return Ok(());
@@ -218,7 +220,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n--- 2. Generowanie Tokena KSeF ---");
     // Generujemy token i ładujemy go od razu do klienta
     let new_token = client.new_ksef_token(true, Default::default(), "Test token").await?;
-    println!("Wygenerowano nowy token KSeF: {}", new_token.token.expose_secret());
+    println!("Wygenerowano nowy token KSeF (wartość nie jest wypisywana).");
     println!("Reference number tokena: {}", new_token.reference_number);
 
     // Tutaj normalnie zapisalibyśmy token do bazy danych
@@ -234,7 +236,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         id_type: ContextIdentifierType::Nip,
         value: nip.to_string(),
     };
-    let mut client2 = KsefClient::new(Environment::Test, context2);
+    let mut client2 = KsefClient::new(Environment::Test, context2)?;
 
     // Odtwarzamy obiekt tokena (normalnie z bazy danych)
     let ksef_token = KsefToken {
@@ -244,7 +246,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Ładujemy token
-    client2.load_ksef_token(ksef_token);
+    client2.load_ksef_token(ksef_token)?;
 
     // Logujemy się tokenem
     client2.authenticate_by_ksef_token().await?;
@@ -253,7 +255,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Sprawdzamy status
     if client2.get_auth_status().await? {
         println!("Zalogowano pomyślnie przez Token KSeF.");
-        println!("Access Token (sesja z tokena): {}", client2.access_token().access_token.expose_secret());
+        println!("Token dostępu (sesja z tokena) ważny do: {}", client2.access_token().access_token_valid_until);
     } else {
         println!("Błąd logowania tokenem.");
     }
@@ -261,3 +263,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+## Weryfikacja łańcucha certyfikatu (2.0)
+
+`authenticate_by_xades_signature` wysyła `verifyCertificateChain=false` na TEST i DEMO (gdzie
+dopuszczalne są certyfikaty samopodpisane), a na PRODUKCJI nie wysyła tego parametru — produkcja
+zawsze weryfikuje łańcuch i status certyfikatu. Wybór jawny:
+`authenticate_by_xades_signature_with(xml, CertificateChainVerification::Verify)`.
+
+Podpis XAdES jest tworzony z kanonikalizacją C14N/exc-C14N; dokument z DTD lub już podpisany jest
+odrzucany. Podpis można sprawdzić funkcją `ksef_client::xades::verify_signature` lub niezależnym
+skryptem `scripts/verify_xades.py`.

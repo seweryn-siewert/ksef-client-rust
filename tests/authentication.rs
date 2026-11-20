@@ -4,6 +4,19 @@ mod common;
 use ksef_client::auth::SubjectIdentifierType;
 use secrecy::ExposeSecret;
 
+/// Moved from the unit tests: it needs KSeF TEST.
+#[tokio::test]
+async fn get_auth_challenge_test() {
+    let context = ContextIdentifier {
+        id_type: ContextIdentifierType::Nip,
+        value: common::generate_random_nip().await,
+    };
+    let client = KsefClient::new(Environment::Test, context).expect("client");
+    let challenge = client.get_auth_challenge().await.expect("challenge");
+    assert!(!challenge.challenge.is_empty());
+    assert!(challenge.timestamp_ms > 0);
+}
+
 #[tokio::test]
 async fn test_auth_token_request_generation() {
     let nip: String = common::generate_random_nip().await;
@@ -11,7 +24,7 @@ async fn test_auth_token_request_generation() {
         id_type: ContextIdentifierType::Nip,
         value: nip.clone(),
     };
-    let client = KsefClient::new(Environment::Test, context);
+    let client = KsefClient::new(Environment::Test, context).expect("client");
 
     let auth_token_request = client
         .get_auth_token_request(SubjectIdentifierType::CertificateSubject)
@@ -30,7 +43,7 @@ async fn test_xades_signature_generation() {
         id_type: ContextIdentifierType::Nip,
         value: nip.clone(),
     };
-    let mut client = KsefClient::new(Environment::Test, context);
+    let mut client = KsefClient::new(Environment::Test, context).expect("client");
 
     let auth_token_request = client
         .get_auth_token_request(SubjectIdentifierType::CertificateSubject)
@@ -60,7 +73,7 @@ async fn test_authentication_submission() {
         id_type: ContextIdentifierType::Nip,
         value: nip.clone(),
     };
-    let mut client = KsefClient::new(Environment::Test, context);
+    let mut client = KsefClient::new(Environment::Test, context).expect("client");
 
     let auth_token_request = client
         .get_auth_token_request(SubjectIdentifierType::CertificateSubject)

@@ -3,9 +3,11 @@ use crate::client::error::KsefError;
 use openssl::pkcs12::ParsedPkcs12_2;
 use openssl::pkcs12::Pkcs12;
 
+pub mod c14n;
 pub mod gen_selfsign_cert;
 pub mod sign;
 pub mod utils;
+pub mod verify;
 
 #[derive(Default)]
 pub struct XadesSigner {

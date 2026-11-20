@@ -1,5 +1,7 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
+use crate::client::ident::IdentifierKind;
+use crate::client::param;
 use crate::client::routes;
 use serde::{Deserialize, Serialize};
 
@@ -21,34 +23,30 @@ pub async fn revoke_certificate(
     serial_number: &str,
     reason: RevocationReason,
 ) -> Result<(), KsefError> {
-    let url = format!(
-        "{}/{}/revoke",
-        client.url_for(routes::CERTIFICATES_PATH),
-        serial_number
-    );
+    let url = client.api_url(
+        routes::CERTIFICATE_REVOKE,
+        &[param(
+            "certificate_serial_number",
+            IdentifierKind::CertificateSerialNumber,
+            serial_number,
+        )],
+    )?;
 
     let request = RevokeCertificateRequest {
         revocation_reason: reason,
     };
 
-    let access_token = KsefClient::secret_str(&client.access_token.access_token);
+    let access_token = client.bearer()?;
 
-    let resp = client
-        .client
-        .post(&url)
-        .header("Accept", "application/json")
-        .header("Content-Type", "application/json")
-        .bearer_auth(access_token)
-        .json(&request)
-        .send()
+    client
+        .send_empty(
+            client
+                .api()
+                .post(url)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .bearer_auth(access_token)
+                .json(&request),
+        )
         .await
-        .map_err(KsefError::RequestError)?;
-
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
-
-    Ok(())
 }

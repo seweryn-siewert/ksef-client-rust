@@ -36,13 +36,13 @@ async fn test_access_token_refresh() {
                 !new_tokens.access_token.expose_secret().is_empty(),
                 "New access token should not be empty"
             );
-            println!(
-                "Token refreshed. Old: {}..., New: {}...",
-                &initial_access_token.expose_secret()
-                    [..10.min(initial_access_token.expose_secret().len())],
-                &new_tokens.access_token.expose_secret()
-                    [..10.min(new_tokens.access_token.expose_secret().len())]
+            // Never print tokens or token fragments.
+            assert_ne!(
+                initial_access_token.expose_secret(),
+                new_tokens.access_token.expose_secret(),
+                "refresh should issue a new access token"
             );
+            println!("Token refreshed.");
         }
         Err(e) => {
             panic!("Failed to refresh access token: {:?}", e);

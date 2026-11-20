@@ -1,14 +1,25 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
-use crate::client::routes;
+use crate::client::ident::IdentifierKind;
 use crate::client::types::ReferenceNumber;
+use crate::client::{param, routes};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 pub struct GetInvoiceUpoResponse {
     pub content: String,
+    /// Value of the `x-ms-meta-hash` header, verified against `content`; `None` when KSeF did
+    /// not send the header (the content is then not verified).
+    pub hash: Option<String>,
+}
 
-    pub hash: String,
+impl std::fmt::Debug for GetInvoiceUpoResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GetInvoiceUpoResponse")
+            .field("content_len", &self.content.len())
+            .field("hash", &self.hash)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -28,58 +39,41 @@ pub async fn get_invoice_upo(
     reference_number: &ReferenceNumber,
     identifier: InvoiceIdentifier,
 ) -> Result<GetInvoiceUpoResponse, KsefError> {
-    let sessions_segment = routes::SESSIONS_PATH
-        .trim_start_matches('/')
-        .trim_end_matches('/');
-
-    let path = match identifier {
-        InvoiceIdentifier::KsefNumber(k) => {
-            format!(
-                "{}/{}/invoices/ksef/{}/upo",
-                sessions_segment, reference_number, k
-            )
-        }
-        InvoiceIdentifier::InvoiceReference(r) => {
-            format!(
-                "{}/{}/invoices/{}/upo",
-                sessions_segment, reference_number, r
-            )
-        }
+    let session = param(
+        "session reference_number",
+        IdentifierKind::ReferenceNumber,
+        reference_number.as_str(),
+    );
+    let url = match &identifier {
+        InvoiceIdentifier::KsefNumber(k) => client.api_url(
+            routes::SESSION_KSEF_INVOICE_UPO,
+            &[session, param("ksef_number", IdentifierKind::KsefNumber, k)],
+        )?,
+        InvoiceIdentifier::InvoiceReference(r) => client.api_url(
+            routes::SESSION_INVOICE_UPO,
+            &[
+                session,
+                param(
+                    "invoice reference_number",
+                    IdentifierKind::ReferenceNumber,
+                    r,
+                ),
+            ],
+        )?,
     };
-
-    let url = client.url_for(&path);
-
-    let access_token = KsefClient::secret_str(&client.access_token.access_token);
-    if access_token.is_empty() {
-        return Err(KsefError::ApplicationError(
-            0,
-            "No access token available. Please authenticate and redeem token first.".to_string(),
-        ));
-    }
-
+    let access_token = client.bearer()?;
     let resp = client
-        .client
-        .get(&url)
-        .header("Accept", "application/xml")
-        .bearer_auth(access_token)
-        .send()
-        .await
-        .map_err(KsefError::RequestError)?;
-
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
-
-    let hash = resp
-        .headers()
-        .get("x-ms-meta-hash")
-        .and_then(|h| h.to_str().ok())
-        .map(|s| s.to_string())
-        .unwrap_or_default();
-
-    let content = resp.text().await.map_err(KsefError::RequestError)?;
-
+        .send(
+            client
+                .api()
+                .get(url)
+                .header("Accept", "application/xml")
+                .bearer_auth(access_token),
+        )
+        .await?;
+    let (content, hash) =
+        crate::client::http::read_document(resp, client.limits().document, "UPO").await?;
+    let content = String::from_utf8(content)
+        .map_err(|_| KsefError::InvalidResponse("UPO is not UTF-8".to_string()))?;
     Ok(GetInvoiceUpoResponse { content, hash })
 }

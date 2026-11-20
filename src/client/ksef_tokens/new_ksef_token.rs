@@ -41,7 +41,7 @@ pub async fn new_ksef_token(
     permissions: KsefTokenPermissions,
     description: &str,
 ) -> Result<KsefToken, KsefError> {
-    let url = client.url_for(routes::TOKENS_PATH);
+    let url = client.api_url(routes::TOKENS_PATH, &[])?;
 
     let mut permissions_vec = Vec::new();
     if permissions.invoice_read {
@@ -69,24 +69,20 @@ pub async fn new_ksef_token(
     })
     .to_string();
 
-    let token = KsefClient::secret_str(&client.access_token.access_token);
+    let token = client.bearer()?;
     let resp = client
-        .client
-        .post(&url)
-        .header("Accept", "application/json")
-        .header("Content-Type", "application/json")
-        .body(body)
-        .bearer_auth(token)
-        .send()
+        .send(
+            client
+                .api()
+                .post(url)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .body(body)
+                .bearer_auth(token),
+        )
         .await?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
-
-    let parsed: KsefToken = resp.json().await?;
+    let parsed: KsefToken = client.read_json(resp).await?;
     Ok(parsed)
 }
 
@@ -98,7 +94,10 @@ pub async fn new_ksef_token_and_load(
 ) -> Result<KsefToken, KsefError> {
     let token = new_ksef_token(&*client, permissions, description).await?;
     if load {
-        client.ksef_token = token.clone();
+        let mut loaded = token.clone();
+        loaded.context_type = Some(client.context.id_type.clone());
+        loaded.context_value = Some(client.context.value.clone());
+        client.ksef_token = loaded;
     }
     Ok(token)
 }

@@ -14,23 +14,38 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Pinned so the audit tool itself does not change silently; update deliberately.
+  CARGO_AUDIT_VERSION: "0.22.1"
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Actions pinned to commit SHAs (Dependabot updates them).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          components: clippy
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - name: Format
+        run: cargo fmt --all -- --check
       - name: Build
         run: cargo build --locked --verbose
-      # Unit tests only; the integration tests talk to KSeF TEST (see ksef-test.yml).
+      # Deterministic tests only: unit tests, local-server regressions, doc tests. The
+      # integration tests talk to KSeF TEST (see ksef-test.yml) and are only compiled here.
       - name: Unit tests
-        run: cargo test --locked --lib --verbose
-      - name: Clippy (informational)
-        run: cargo clippy --locked --all-targets
+        run: cargo test --locked --lib
+      - name: Local-server regression tests
+        run: cargo test --locked --test offline
+      - name: Doc tests
+        run: cargo test --locked --doc
+      - name: Compile all test targets (integration tests are not run)
+        run: cargo test --locked --all-targets --all-features --no-run
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --all-features
       - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+        run: cargo install cargo-audit --version "$CARGO_AUDIT_VERSION" --locked
       - name: Audit dependencies (RustSec)
         run: cargo audit

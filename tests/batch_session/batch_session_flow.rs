@@ -57,7 +57,7 @@ async fn test_batch_zip_flow() {
     assert!(zip_size > 100, "ZIP too small for meaningful split test");
 
     let max_part_size = zip_size / 2;
-    let parts = split_zip(&zip_result.content, max_part_size);
+    let parts = split_zip(&zip_result.content, max_part_size).expect("split");
 
     assert!(parts.len() >= 2, "Should be split into at least 2 parts");
 
@@ -102,7 +102,7 @@ async fn test_batch_zip_flow() {
 async fn test_batch_session_initialization() {
     let client: ksef_client::KsefClient = common::authorize_client().await;
 
-    let issuer_nip = client.context.value.clone();
+    let issuer_nip = client.context().value.clone();
     let issuer_nip = issuer_nip.as_str();
     let invoice_xml: String = common::generate_fa2_invoice(issuer_nip).await;
 
@@ -171,7 +171,9 @@ async fn test_batch_session_initialization() {
     }
 
     match client
-        .close_batch_session(ReferenceNumber::new(&response.reference_number))
+        .close_batch_session(
+            ReferenceNumber::new(&response.reference_number).expect("reference number"),
+        )
         .await
     {
         Ok(()) => {}
@@ -185,7 +187,7 @@ async fn test_batch_session_initialization() {
 async fn test_submit_batch_automated() {
     let client: ksef_client::KsefClient = common::authorize_client().await;
 
-    let issuer_nip = client.context.value.clone();
+    let issuer_nip = client.context().value.clone();
     let issuer_nip = issuer_nip.as_str();
     let invoice_xml_1: String = common::generate_fa2_invoice(issuer_nip).await;
     let invoice_xml_2: String = common::generate_fa2_invoice(issuer_nip).await;

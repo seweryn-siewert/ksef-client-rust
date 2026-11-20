@@ -93,7 +93,7 @@ async fn main() -> ExitCode {
         id_type: ContextIdentifierType::Nip,
         value: nip.clone(),
     };
-    let mut client = KsefClient::new(Environment::Test, context);
+    let mut client = KsefClient::new(Environment::Test, context).expect("client");
 
     let auth_token_request = match client
         .get_auth_token_request(SubjectIdentifierType::CertificateSubject)

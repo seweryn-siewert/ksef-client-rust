@@ -1,5 +1,5 @@
-use ksef_client::prelude::*;
 use crate::common;
+use ksef_client::prelude::*;
 
 use openssl::ec::EcKey;
 use openssl::nid::Nid;
@@ -11,7 +11,9 @@ async fn test_build_invoice_verification_url_normalization() {
     let client: ksef_client::KsefClient = common::authorize_client().await;
 
     let input_hash = "UtQp9Gpc51y+u3xApZjIjgkpZ01js/J8KflSPW8WzIE==";
-    let url = client.build_invoice_verification_url("1111111111", "01-02-2026", input_hash);
+    let url = client
+        .build_invoice_verification_url("1111111111", "01-02-2026", input_hash)
+        .expect("url");
 
     let expected_hash = "UtQp9Gpc51y-u3xApZjIjgkpZ01js_J8KflSPW8WzIE";
     let expected_prefix = format!(

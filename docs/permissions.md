@@ -369,3 +369,12 @@ match client.grant_eu_entity_representative_permissions(request).await {
     Err(e) => eprintln!("Błąd: {:?}", e),
 }
 ```
+
+## Wynik operacji i ponowienia (2.0)
+
+Nadanie i odebranie uprawnień jest asynchroniczne: biblioteka czeka na status operacji w limicie
+prób i czasu (`PollPolicy`). Status inny niż 200 (np. 410 — „identyfikatory niezgodne lub w
+niewłaściwej relacji”) kończy się błędem `KsefError::PermissionOperationFailed` z numerem
+operacji. Biblioteka nigdy nie ponawia operacji ze zmienionymi parametrami: decyzję o ewentualnym
+nowym wniosku podejmuje aplikacja. Przerwane oczekiwanie daje `KsefError::Operation` z etapem
+`WaitForPermissionOperation` i numerem operacji — status można sprawdzić później.

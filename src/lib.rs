@@ -1,8 +1,36 @@
 mod client;
 
-pub use client::KsefClient;
 pub use client::error::KsefError;
+pub use client::{KsefClient, KsefClientBuilder};
 pub use secrecy;
+
+/// Error details: stages and reference numbers for reconciliation, integrity problems,
+/// bounded error bodies.
+pub mod error {
+    pub use crate::client::error::{
+        ERROR_EXCERPT_CHARS, ErrorBody, IntegrityProblem, KnownReferences, KsefApiException,
+        KsefError, KsefException, KsefExceptionDetail, OperationStage,
+    };
+    pub use crate::client::ident::{IdentifierKind, IdentifierProblem, InvalidIdentifier};
+}
+
+/// Transport configuration: URL policy, size limits, polling budgets.
+pub mod transport {
+    pub use crate::client::http::{Limits, PollPolicy, TransportPolicy, is_non_public};
+}
+
+/// Validation of identifiers used in URLs and requests.
+pub mod ident {
+    pub use crate::client::ident::{
+        IdentifierKind, IdentifierProblem, InvalidIdentifier, MAX_IDENTIFIER_LEN,
+        normalize_internal_id, validate,
+    };
+}
+
+/// XAdES signature verification (the signature itself is made by `KsefClient::xades`).
+pub mod xades {
+    pub use crate::client::xades::verify::verify_signature;
+}
 
 pub mod types {
     pub use crate::client::types::*;
@@ -17,14 +45,14 @@ pub mod auth {
         AuthenticationTokenAuthorizationPolicy, SubjectIdentifierType,
     };
     pub use crate::client::auth::get_access_token::AccessTokens;
-    pub use crate::client::auth::xades_auth::AuthTokens;
+    pub use crate::client::auth::xades_auth::{AuthTokens, CertificateChainVerification};
 }
 
 pub mod certificates {
     pub use crate::client::traits::certificates::KsefCertificates;
 
     pub use crate::client::get_public_key_certificates::{
-        PublicKeyCertificate, PublicKeyCertificateUsage,
+        PublicKeyCertificate, PublicKeyCertificateUsage, select_certificate,
     };
     pub use crate::client::ksef_certificates::csr::CsrResult;
     pub use crate::client::ksef_certificates::enroll_certificate::{
@@ -54,6 +82,9 @@ pub mod invoices {
         ExportInvoicesStatusResponse, ExportPackage, ExportPackagePart, ExportResult, ExportStatus,
         ExportedPart,
     };
+    pub use crate::client::fetching_invoices::export_invoices::{
+        InvoicePackageMetadata, download_export_parts,
+    };
     pub use crate::client::fetching_invoices::fetch_invoice::FetchInvoiceResponse;
     pub use crate::client::fetching_invoices::fetch_invoice_metadata::{
         AmountFilter, AmountType, AuthorizedSubjectMetadata, BuyerIdentifier,
@@ -64,7 +95,7 @@ pub mod invoices {
         ThirdSubjectIdentifier, ThirdSubjectMetadata,
     };
     pub use crate::client::fetching_invoices::incremental_fetch::{
-        FetchedInvoice, IncrementalFetchState,
+        FetchedInvoice, IncrementalFetchState, StateBinding, unpack_package,
     };
     pub use crate::client::models::{FormCode, InvoicePayload};
 }
@@ -187,8 +218,8 @@ pub mod sessions {
         OpenBatchSessionResponse, PartUploadRequest,
     };
     pub use crate::client::batch_session::zip::{
-        BatchZipResult, EncryptedBatchPart, FileMetadata, calculate_invoice_hash, create_zip,
-        encrypt_zip_parts, split_zip,
+        BatchZipResult, DEFAULT_MAX_ENCRYPTED_PART_SIZE, EncryptedBatchPart, FileMetadata,
+        calculate_invoice_hash, create_zip, encrypt_zip_parts, split_zip,
     };
 }
 
@@ -232,3 +263,13 @@ pub mod prelude {
 
     pub use crate::client::models::{ContextIdentifier, ContextIdentifierType, Environment};
 }
+
+/// The extraction example in `docs/fetching_invoices.md` is compiled and run as a doc test.
+#[cfg(doctest)]
+#[doc = include_str!("../docs/fetching_invoices.md")]
+pub struct FetchingInvoicesDocPl;
+
+/// The extraction example in `docs/fetching_invoices.en.md` is compiled and run as a doc test.
+#[cfg(doctest)]
+#[doc = include_str!("../docs/fetching_invoices.en.md")]
+pub struct FetchingInvoicesDocEn;

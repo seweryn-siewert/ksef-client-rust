@@ -1,30 +1,28 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
+use crate::client::ident::IdentifierKind;
+use crate::client::param;
 use crate::client::routes;
 
 pub async fn revoke_session(client: &KsefClient, reference_number: &str) -> Result<(), KsefError> {
-    let url = client.url_for(&format!(
-        "{}/{}",
-        routes::AUTH_SESSIONS_PATH,
-        reference_number
-    ));
+    let url = client.api_url(
+        routes::AUTH_SESSION,
+        &[param(
+            "reference_number",
+            IdentifierKind::ReferenceNumber,
+            reference_number,
+        )],
+    )?;
 
-    let access_token = &client.access_token.access_token;
+    let access_token = client.bearer()?;
 
-    let resp = client
-        .client
-        .delete(&url)
-        .header("Accept", "application/json")
-        .bearer_auth(KsefClient::secret_str(access_token))
-        .send()
+    client
+        .send_empty(
+            client
+                .api()
+                .delete(url)
+                .header("Accept", "application/json")
+                .bearer_auth(access_token),
+        )
         .await
-        .map_err(KsefError::RequestError)?;
-
-    let status = resp.status();
-    if !status.is_success() {
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(status.as_u16(), body));
-    }
-
-    Ok(())
 }

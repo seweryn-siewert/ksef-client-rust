@@ -38,7 +38,7 @@ pub async fn authorize_client() -> KsefClient {
         id_type: ContextIdentifierType::Nip,
         value: nip.to_string(),
     };
-    let mut client = KsefClient::new(Environment::Test, context);
+    let mut client = KsefClient::new(Environment::Test, context).expect("client");
 
     let given_name = "Eugeniusz";
     let surname = "Fakturowski";

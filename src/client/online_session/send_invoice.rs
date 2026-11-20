@@ -1,6 +1,8 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
+use crate::client::ident::IdentifierKind;
 use crate::client::online_session::encryption::{EncryptionData, encrypt_invoice, hash_invoice};
+use crate::client::param;
 use crate::client::routes;
 use crate::client::types::ReferenceNumber;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -76,38 +78,29 @@ pub async fn send_invoice_with_mode(
         offline_mode,
         hash_of_corrected_invoice: None,
     };
-    let url = client.url_for(&format!(
-        "{}/{}/invoices",
-        routes::SESSIONS_ONLINE_PATH,
-        session_reference_number
-    ));
-    let http = &client.client;
+    let url = client.api_url(
+        routes::SESSION_ONLINE_INVOICES,
+        &[param(
+            "session_reference_number",
+            IdentifierKind::ReferenceNumber,
+            session_reference_number,
+        )],
+    )?;
 
-    let token = KsefClient::secret_str(&client.access_token.access_token);
-    if token.is_empty() {
-        return Err(KsefError::ApplicationError(
-            0,
-            "No access token available".to_string(),
-        ));
-    }
+    let token = client.bearer()?;
 
-    let resp = http
-        .post(&url)
-        .header("Accept", "application/json")
-        .bearer_auth(token)
-        .json(&request)
-        .send()
+    let resp = client
+        .send(
+            client
+                .api()
+                .post(url)
+                .header("Accept", "application/json")
+                .bearer_auth(token)
+                .json(&request),
+        )
         .await?;
 
-    let status = resp.status();
-
-    if !status.is_success() {
-        let code = status.as_u16();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(code, body));
-    }
-
-    let parsed: SendInvoiceResponse = resp.json().await?;
+    let parsed: SendInvoiceResponse = client.read_json(resp).await?;
 
     Ok(parsed)
 }

@@ -118,34 +118,22 @@ pub async fn open_online_session(
     client: &KsefClient,
     request: OpenOnlineSessionRequest,
 ) -> Result<OpenOnlineSessionResponse, KsefError> {
-    let url = client.url_for(routes::SESSIONS_ONLINE_PATH);
-    let http = &client.client;
+    let url = client.api_url(routes::SESSIONS_ONLINE_PATH, &[])?;
 
-    let token = KsefClient::secret_str(&client.access_token.access_token);
-    if token.is_empty() {
-        return Err(KsefError::ApplicationError(
-            0,
-            "No access token available".to_string(),
-        ));
-    }
+    let token = client.bearer()?;
 
-    let resp = http
-        .post(&url)
-        .header("Accept", "application/json")
-        .bearer_auth(token)
-        .json(&request)
-        .send()
+    let resp = client
+        .send(
+            client
+                .api()
+                .post(url)
+                .header("Accept", "application/json")
+                .bearer_auth(token)
+                .json(&request),
+        )
         .await?;
 
-    let status = resp.status();
-
-    if !status.is_success() {
-        let code = status.as_u16();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(KsefError::from_api_response(code, body));
-    }
-
-    let parsed: OpenOnlineSessionResponse = resp.json().await?;
+    let parsed: OpenOnlineSessionResponse = client.read_json(resp).await?;
 
     Ok(parsed)
 }

@@ -1,7 +1,8 @@
-use crate::client::traits::*;
 use crate::client::KsefClient;
-use crate::client::error::KsefError;
-use crate::client::routes;
+use crate::client::error::{KsefError, sanitize_for_log};
+use crate::client::ident::IdentifierKind;
+use crate::client::traits::*;
+use crate::client::{param, routes};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -15,58 +16,57 @@ struct StatusObject {
     description: String,
 }
 
+/// Polls the status of the current authentication operation within the client's
+/// [`PollPolicy`](crate::client::http::PollPolicy); on success redeems the access token.
 pub async fn get_auth_status(client: &mut KsefClient) -> Result<bool, KsefError> {
-    let start_time = std::time::Instant::now();
-    let timeout = std::time::Duration::from_secs(120);
-
+    let reference = client.auth_token.reference_number.clone();
+    let url = client.api_url(
+        routes::AUTH_STATUS,
+        &[param(
+            "authentication reference_number",
+            IdentifierKind::ReferenceNumber,
+            &reference,
+        )],
+    )?;
+    let poll = client.poll_policy();
+    let start = std::time::Instant::now();
+    let mut attempts = 0;
     loop {
-        if start_time.elapsed() >= timeout {
-            return Err(KsefError::TimeoutError);
-        }
-
-        let url = client.url_for(
-            format!(
-                "{}/{}",
-                routes::AUTH_PATH,
-                &client.auth_token.reference_number
+        attempts += 1;
+        let parsed: StatusResponse = client
+            .send_json(
+                client
+                    .api()
+                    .get(url.clone())
+                    .header("Accept", "application/json")
+                    .bearer_auth(KsefClient::secret_str(
+                        &client.auth_token.authentication_token,
+                    )),
             )
-            .as_str(),
-        );
-
-        let resp = client
-            .client
-            .get(&url)
-            .header("Accept", "application/json")
-            .bearer_auth(KsefClient::secret_str(&client.auth_token.authentication_token))
-            .send()
             .await?;
-
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(KsefError::from_api_response(status.as_u16(), body));
-        }
-
-        let parsed: StatusResponse = resp.json().await?;
 
         match parsed.status.code {
             100 => {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                continue;
-            }
-            200 => match client.get_access_token().await {
-                Ok(()) => return Ok(true),
-                Err(e) => {
-                    return Err(KsefError::Unexpected(format!(
-                        "Failed to get access token: {}",
-                        e
-                    )));
+                if attempts >= poll.max_attempts
+                    || start.elapsed() + poll.interval > poll.max_elapsed
+                {
+                    return Err(KsefError::PollingBudgetExhausted {
+                        operation: "authentication",
+                        reference_number: reference,
+                        attempts,
+                        elapsed: start.elapsed(),
+                    });
                 }
-            },
-            _ => {
+                tokio::time::sleep(poll.interval).await;
+            }
+            200 => {
+                client.get_access_token().await?;
+                return Ok(true);
+            }
+            code => {
                 return Err(KsefError::ApplicationError(
-                    parsed.status.code,
-                    parsed.status.description,
+                    code,
+                    sanitize_for_log(&parsed.status.description, 512),
                 ));
             }
         }

@@ -3,14 +3,12 @@ use crate::client::error::KsefError;
 use crate::client::qr;
 
 pub trait KsefUtils {
-    fn url_for(&self, path: &str) -> String;
-
     fn build_invoice_verification_url(
         &self,
         seller_nip: &str,
         issue_date_ddmmrrrr: &str,
         invoice_hash_base64url: &str,
-    ) -> String;
+    ) -> Result<String, KsefError>;
 
     fn build_certificate_verification_url(
         &self,
@@ -24,20 +22,12 @@ pub trait KsefUtils {
 }
 
 impl KsefUtils for KsefClient {
-    fn url_for(&self, path: &str) -> String {
-        format!(
-            "{}/{}",
-            self.base_url.trim_end_matches('/'),
-            path.trim_start_matches('/')
-        )
-    }
-
     fn build_invoice_verification_url(
         &self,
         seller_nip: &str,
         issue_date_ddmmrrrr: &str,
         invoice_hash_base64url: &str,
-    ) -> String {
+    ) -> Result<String, KsefError> {
         qr::invoice::build_invoice_verification_url(
             self,
             seller_nip,

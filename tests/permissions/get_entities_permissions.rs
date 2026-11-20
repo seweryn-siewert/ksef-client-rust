@@ -44,7 +44,7 @@ async fn test_get_entities_permissions() {
     let query = GetEntitiesPermissionsRequest {
         context_identifier: Some(EntitiesContextIdentifier {
             identifier_type: "Nip".to_string(),
-            value: client.context.value.clone(),
+            value: client.context().value.clone(),
         }),
     };
 

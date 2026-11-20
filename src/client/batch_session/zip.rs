@@ -48,33 +48,39 @@ pub fn encrypt_zip_parts(
     Ok(encrypted_parts)
 }
 
-pub fn split_zip(content: &[u8], max_part_size: usize) -> Vec<Vec<u8>> {
+/// Default upper bound for one encrypted batch part.
+pub const DEFAULT_MAX_ENCRYPTED_PART_SIZE: usize = 50 * 1024 * 1024;
+/// AES-256-CBC with PKCS#7 adds at most one block.
+const AES_BLOCK: usize = 16;
+
+/// Splits a ZIP into parts whose *encrypted* size (AES-CBC adds up to 16 bytes of padding)
+/// does not exceed `max_encrypted_part_size`. The limit is checked before anything is
+/// allocated; all size arithmetic is checked.
+pub fn split_zip(
+    content: &[u8],
+    max_encrypted_part_size: usize,
+) -> Result<Vec<Vec<u8>>, KsefError> {
+    // A plaintext of n bytes encrypts to (n / 16 + 1) * 16 bytes.
+    let max_plain = (max_encrypted_part_size / AES_BLOCK)
+        .checked_sub(1)
+        .and_then(|blocks| blocks.checked_mul(AES_BLOCK))
+        .and_then(|bytes| bytes.checked_add(AES_BLOCK - 1))
+        .filter(|bytes| *bytes > 0)
+        .ok_or_else(|| {
+            KsefError::ApplicationError(
+                0,
+                format!(
+                    "max part size must be at least {} bytes (one AES block)",
+                    AES_BLOCK
+                ),
+            )
+        })?;
     if content.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-
-    let len = content.len();
-    let part_count = (len as f64 / max_part_size as f64).ceil() as usize;
-
-    if part_count == 0 {
-        return Vec::new();
-    }
-
-    let part_size = (len as f64 / part_count as f64).ceil() as usize;
-
-    let mut parts = Vec::with_capacity(part_count);
-
-    for i in 0..part_count {
-        let start = i * part_size;
-        if start >= len {
-            break;
-        }
-        let end = std::cmp::min(start + part_size, len);
-
-        parts.push(content[start..end].to_vec());
-    }
-
-    parts
+    let part_count = content.len().div_ceil(max_plain);
+    let part_size = content.len().div_ceil(part_count);
+    Ok(content.chunks(part_size).map(<[u8]>::to_vec).collect())
 }
 
 pub fn create_zip(invoices: &[InvoicePayload]) -> Result<BatchZipResult, KsefError> {
@@ -113,4 +119,45 @@ pub fn create_zip(invoices: &[InvoicePayload]) -> Result<BatchZipResult, KsefErr
 
 pub fn calculate_invoice_hash(content: &[u8]) -> Vec<u8> {
     sha256(content).to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_and_tiny_part_sizes_are_rejected_without_allocating() {
+        assert!(split_zip(b"abc", 0).is_err());
+        assert!(split_zip(b"abc", 1).is_err());
+        assert!(split_zip(b"abc", 15).is_err());
+        assert!(split_zip(b"abc", 16).is_ok());
+        assert!(split_zip(&[], 0).is_err());
+    }
+
+    #[test]
+    fn encrypted_parts_respect_the_limit() {
+        let key = [7u8; 32];
+        let iv = [1u8; 16];
+        for (len, max) in [
+            (1000usize, 16usize),
+            (1000, 32),
+            (1000, 100),
+            (4096, 1024),
+            (17, 48),
+            (1, 16),
+        ] {
+            let content: Vec<u8> = (0..len).map(|i| i as u8).collect();
+            let parts = split_zip(&content, max).unwrap();
+            assert_eq!(parts.concat(), content);
+            for p in encrypt_zip_parts(&parts, &key, &iv).unwrap() {
+                assert!(p.content.len() <= max, "{len} {max}: {}", p.content.len());
+            }
+        }
+    }
+
+    #[test]
+    fn huge_limit_does_not_overflow() {
+        let parts = split_zip(b"abc", usize::MAX).unwrap();
+        assert_eq!(parts, vec![b"abc".to_vec()]);
+    }
 }

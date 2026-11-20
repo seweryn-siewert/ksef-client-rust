@@ -36,13 +36,15 @@ async fn test_get_certificates_limits() {
                     "Enrollment": { "MaxEnrollments": new_enrollment_limit }
                 });
 
-                let testdata_path = "/v2/testdata/limits/subject/certificate";
-                let url = client.url_for(testdata_path);
+                // Test-data endpoint of KSeF TEST only; not part of the library API.
+                let url = format!(
+                    "{}/v2/testdata/limits/subject/certificate",
+                    client.base_url().trim_end_matches('/')
+                );
 
-                let resp = client
-                    .client
+                let resp = reqwest::Client::new()
                     .post(&url)
-                    .bearer_auth(client.access_token.access_token.expose_secret())
+                    .bearer_auth(client.access_token().access_token.expose_secret())
                     .json(&body)
                     .send()
                     .await;

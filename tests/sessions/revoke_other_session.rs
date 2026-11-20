@@ -12,7 +12,7 @@ async fn authorize_with_nip(nip: &str) -> KsefClient {
         id_type: ContextIdentifierType::Nip,
         value: nip.to_string(),
     };
-    let mut client = KsefClient::new(Environment::Test, context);
+    let mut client = KsefClient::new(Environment::Test, context).expect("client");
 
     let given_name = "Test";
     let surname = "User";
@@ -71,7 +71,7 @@ async fn test_revoke_other_session_by_reference() {
     );
 
     client1
-        .revoke_session(ReferenceNumber::new(&ref2))
+        .revoke_session(ReferenceNumber::new(&ref2).expect("reference number"))
         .await
         .expect("client1 failed to revoke client2 session by reference");
 
