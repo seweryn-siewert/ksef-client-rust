@@ -77,7 +77,8 @@ pub fn build_certificate_verification_url(
     let value_kind = match ctx_type {
         "Nip" => IdentifierKind::Nip,
         "InternalId" => IdentifierKind::InternalId,
-        "NipVatUe" | "PeppolId" => IdentifierKind::Other,
+        "NipVatUe" => IdentifierKind::NipVatUe,
+        "PeppolId" => IdentifierKind::Other,
         _ => {
             return Err(InvalidIdentifier::new(
                 "context_id_type",

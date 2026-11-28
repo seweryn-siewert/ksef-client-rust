@@ -2,6 +2,7 @@ use crate::client::KsefClient;
 use crate::client::error::KsefError;
 use crate::client::routes;
 use chrono::{DateTime, Utc};
+use secrecy::ExposeSecret;
 use secrecy::Secret;
 use serde::Deserialize;
 
@@ -71,9 +72,7 @@ pub async fn get_access_token(client: &KsefClient) -> Result<AccessTokens, KsefE
                 .api()
                 .post(url)
                 .header("Accept", "application/json")
-                .bearer_auth(KsefClient::secret_str(
-                    &client.auth_token.authentication_token,
-                )),
+                .bearer_auth(client.auth_token.authentication_token.expose_secret()),
         )
         .await?;
 
@@ -94,7 +93,7 @@ pub async fn refresh_access_token(client: &KsefClient) -> Result<AccessTokens, K
                 .api()
                 .post(url)
                 .header("Accept", "application/json")
-                .bearer_auth(KsefClient::secret_str(&client.access_token.refresh_token)),
+                .bearer_auth(client.access_token.refresh_token.expose_secret()),
         )
         .await?;
 
@@ -119,7 +118,7 @@ pub async fn refresh_access_token(client: &KsefClient) -> Result<AccessTokens, K
 /// without calling the API. Tokens of a previous operation stay usable until the new ones are
 /// redeemed.
 pub async fn get_access_token_and_load(client: &mut KsefClient) -> Result<(), KsefError> {
-    let redeemed = !KsefClient::secret_str(&client.access_token.access_token).is_empty();
+    let redeemed = !client.access_token.access_token.expose_secret().is_empty();
     if redeemed
         && client.access_token.authentication_reference_number == client.auth_token.reference_number
     {
@@ -162,10 +161,7 @@ mod tests {
         get_access_token_and_load(&mut client)
             .await
             .expect("no second redeem");
-        assert_eq!(
-            KsefClient::secret_str(&client.access_token.access_token),
-            "redeemed"
-        );
+        assert_eq!(client.access_token.access_token.expose_secret(), "redeemed");
     }
 
     #[tokio::test]
@@ -179,7 +175,7 @@ mod tests {
             "the API is called for the new operation"
         );
         assert_eq!(
-            KsefClient::secret_str(&client.access_token.access_token),
+            client.access_token.access_token.expose_secret(),
             "old",
             "the old token stays usable meanwhile"
         );

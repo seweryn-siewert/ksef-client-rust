@@ -89,3 +89,4 @@ Examples in the 1.0 documentation (`docs/authentication*.md`, `docs/ksef_tokens*
 - `build_invoice_verification_url` returns `Result` (NIP, date and hash are validated).
 - The XAdES signature uses real C14N / exc-C14N canonicalization; an already signed document is
   rejected. `ksef_client::xades::verify_signature` verifies the whole signature.
+- `KsefClient::secret_str` was removed — use `expose_secret()` from `secrecy::ExposeSecret`.

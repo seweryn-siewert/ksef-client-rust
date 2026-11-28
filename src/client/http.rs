@@ -16,6 +16,13 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// KSeF: at most 10 000 invoices per export package, plus `_metadata.json`.
+const MAX_INVOICES_PER_PACKAGE: usize = 10_000;
+/// Margin over the KSeF limits for the default archive entry count.
+const ARCHIVE_ENTRY_MARGIN: usize = 100;
+/// Part transfers (up to 50 MB) get at least this much time, whatever the API timeout.
+const MIN_TRANSFER_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Size limits for data read from the network and from archives. The defaults follow the KSeF
 /// limits (invoice up to 3 MB with attachments, export parts up to 50 MB, at most 10 000
 /// invoices per export package) with a margin.
@@ -52,7 +59,7 @@ impl Default for Limits {
             archive_entry: 16 * MIB,
             archive_metadata: 128 * MIB,
             archive_total: 2048 * MIB,
-            archive_entries: 10_001 + 100,
+            archive_entries: MAX_INVOICES_PER_PACKAGE + 1 + ARCHIVE_ENTRY_MARGIN,
             concurrent_imports: 2,
         }
     }
@@ -263,7 +270,7 @@ impl TransportPolicy {
             }
         });
         let mut builder = reqwest::Client::builder()
-            .timeout(self.timeout.max(Duration::from_secs(120)))
+            .timeout(self.timeout.max(MIN_TRANSFER_TIMEOUT))
             .redirect(redirect)
             .referer(false)
             .https_only(!self.allow_http);

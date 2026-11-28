@@ -27,6 +27,8 @@ pub enum IdentifierKind {
     Nip,
     /// `InternalId` (`NIP-NNNNN`, 16 characters).
     InternalId,
+    /// `NipVatUe` (`NIP-<EU VAT number>`, pattern from the KSeF OpenAPI).
+    NipVatUe,
     /// `PermissionId` (36 characters: letters, digits, `-`).
     PermissionId,
     /// Serial number of a KSeF certificate (16 upper-case hex digits).
@@ -147,6 +149,16 @@ static NIP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[1-9]((\d[1-9])|([1-9]\d))\d{7}$").expect("valid regex"));
 static INTERNAL_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[1-9]((\d[1-9])|([1-9]\d))\d{7}-\d{5}$").expect("valid regex"));
+static NIP_VAT_UE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^[1-9]((\d[1-9])|([1-9]\d))\d{7}-(ATU\d{8}|BE[01]{1}\d{9}|BG\d{9,10}|CY\d{8}[A-Z]|",
+        r"CZ\d{8,10}|DE\d{9}|DK\d{8}|EE\d{9}|EL\d{9}|ES([A-Z]\d{8}|\d{8}[A-Z]|[A-Z]\d{7}[A-Z])|",
+        r"FI\d{8}|FR[A-Z0-9]{2}\d{9}|HR\d{11}|HU\d{8}|IE(\d{7}[A-Z]{2}|\d[A-Z0-9+*]\d{5}[A-Z])|",
+        r"IT\d{11}|LT(\d{9}|\d{12})|LU\d{8}|LV\d{11}|MT\d{8}|NL[A-Z0-9+*]{12}|PT\d{9}|",
+        r"RO\d{2,10}|SE\d{12}|SI\d{8}|SK\d{10}|XI((\d{9}|\d{12})|(GD|HA)\d{3}))$"
+    ))
+    .expect("valid regex")
+});
 static CERT_SERIAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9A-F]{16}$").expect("valid regex"));
 
@@ -191,6 +203,7 @@ pub fn validate(
         IdentifierKind::KsefNumber => KSEF_NUMBER.is_match(value),
         IdentifierKind::Nip => NIP.is_match(value),
         IdentifierKind::InternalId => INTERNAL_ID.is_match(value),
+        IdentifierKind::NipVatUe => NIP_VAT_UE.is_match(value),
         IdentifierKind::CertificateSerialNumber => CERT_SERIAL.is_match(value),
         IdentifierKind::Other => true,
     };

@@ -9,6 +9,7 @@ use base64::{Engine as _, engine::general_purpose};
 use openssl::md::Md;
 use openssl::pkey::{PKey, Public};
 use openssl::rsa::Padding;
+use secrecy::ExposeSecret;
 use secrecy::Secret;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -59,7 +60,7 @@ pub async fn submit_ksef_token_auth_request(
             "the loaded KSeF token belongs to a different context".to_string(),
         ));
     }
-    if KsefClient::secret_str(&client.ksef_token.token).is_empty() {
+    if client.ksef_token.token.expose_secret().is_empty() {
         return Err(KsefError::InvalidState("no KSeF token loaded".to_string()));
     }
 
@@ -72,7 +73,7 @@ pub async fn submit_ksef_token_auth_request(
     )?;
     let public_key = certificate.public_key()?;
     let encrypted_token = encrypt_token(
-        KsefClient::secret_str(&client.ksef_token.token),
+        client.ksef_token.token.expose_secret(),
         challenge.timestamp_ms,
         &public_key,
     )?;

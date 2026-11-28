@@ -4,6 +4,7 @@ use crate::client::http::{Poll, poll};
 use crate::client::ident::IdentifierKind;
 use crate::client::traits::*;
 use crate::client::{param, routes};
+use secrecy::ExposeSecret;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -30,7 +31,7 @@ pub async fn get_auth_status(client: &mut KsefClient) -> Result<bool, KsefError>
         )],
     )?;
     let shared: &KsefClient = client;
-    let token = KsefClient::secret_str(&shared.auth_token.authentication_token);
+    let token = shared.auth_token.authentication_token.expose_secret();
     poll(
         shared.poll_policy(),
         "authentication",

@@ -9,7 +9,7 @@ use crate::client::ksef_tokens::new_ksef_token::KsefToken;
 use crate::client::models::{ContextIdentifier, ContextIdentifierType, Environment};
 use crate::client::xades::XadesSigner;
 use reqwest::{RequestBuilder, Response, Url};
-use secrecy::{ExposeSecret, Secret};
+use secrecy::ExposeSecret;
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -122,20 +122,7 @@ fn checked_context(mut context: ContextIdentifier) -> Result<ContextIdentifier, 
             context.value = normalize_internal_id("context.value", &context.value)?
         }
         ContextIdentifierType::NipVatUe => {
-            validate("context.value", IdentifierKind::Other, &context.value)?;
-            if context.value.len() > 64
-                || !context
-                    .value
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'+' || b == b'*')
-            {
-                return Err(crate::client::ident::InvalidIdentifier::new(
-                    "context.value",
-                    crate::client::ident::IdentifierProblem::InvalidFormat,
-                    &context.value,
-                )
-                .into());
-            }
+            validate("context.value", IdentifierKind::NipVatUe, &context.value)?
         }
     }
     Ok(context)
@@ -224,10 +211,6 @@ impl KsefClient {
         self.auth_token = AuthTokens::default();
         self.access_token = AccessTokens::default();
         self.ksef_token = KsefToken::default();
-    }
-
-    pub fn secret_str(secret: &Secret<String>) -> &str {
-        secret.expose_secret()
     }
 
     /// URL of an API route (`/v2/...`). Path parameters (`{}` in the template) are validated and
@@ -345,6 +328,7 @@ impl KsefClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use secrecy::Secret;
 
     fn ctx(value: &str) -> ContextIdentifier {
         ContextIdentifier {
