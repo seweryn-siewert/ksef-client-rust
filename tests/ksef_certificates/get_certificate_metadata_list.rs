@@ -38,13 +38,11 @@ async fn test_get_certificate_metadata_list() {
         }
         Err(e) => {
             println!("Enrollment failed: {:?}", e);
-            if let KsefError::ApiError(code, _) = e {
-                if code >= 400 {
-                    println!(
-                        "Skipping metadata list test due to enrollment failure (business error)."
-                    );
-                    return;
-                }
+            if let KsefError::ApiError(code, _) = e
+                && code >= 400
+            {
+                println!("Skipping metadata list test due to enrollment failure (business error).");
+                return;
             }
             panic!("Unexpected error during enrollment setup: {:?}", e);
         }

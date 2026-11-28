@@ -46,15 +46,12 @@ pub enum CertificateChainVerification {
     EnvironmentDefault,
     /// Send `true`: on TEST/DEMO the chain and revocation status are checked as on PRODUCTION.
     Verify,
-    /// Send `false`. Has no effect on PRODUCTION.
-    Skip,
 }
 
 impl CertificateChainVerification {
     pub(crate) fn query_value(self, environment: Option<Environment>) -> Option<&'static str> {
         match self {
             Self::Verify => Some("true"),
-            Self::Skip => Some("false"),
             Self::EnvironmentDefault => match environment {
                 Some(Environment::Test) | Some(Environment::Demo) => Some("false"),
                 _ => None,
@@ -115,7 +112,6 @@ mod tests {
             Some("false")
         );
         assert_eq!(EnvironmentDefault.query_value(None), None);
-        assert_eq!(Skip.query_value(Some(Environment::Prod)), Some("false"));
         assert_eq!(Verify.query_value(Some(Environment::Test)), Some("true"));
     }
 }

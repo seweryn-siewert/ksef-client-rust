@@ -377,7 +377,7 @@ async fn download_part(
 
 /// Downloads and verifies all parts of a finished export. Nothing is returned unless every
 /// part passed verification.
-pub async fn download_export_parts(
+pub(crate) async fn download_export_parts(
     client: &KsefClient,
     package: &ExportPackage,
     encryption: &EncryptionData,

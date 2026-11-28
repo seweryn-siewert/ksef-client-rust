@@ -83,13 +83,12 @@ async fn storage_url_outside_the_allowed_hosts_is_rejected_before_any_request() 
 async fn manifest_cannot_inject_credentials_headers() {
     let (_api, storage, client) = api_and_storage().await;
     let url = format!("{}/upload/1", storage.localhost_url());
-    let mut m = serde_json::to_value(json!({
+    let m: OpenBatchSessionResponse = serde_json::from_value(json!({
         "referenceNumber": reference("SB", 1),
         "partUploadRequests": [{"ordinalNumber": 1, "method": "PUT", "url": url,
                                 "headers": {"Authorization": "Bearer stolen"}}]
     }))
     .unwrap();
-    let m: OpenBatchSessionResponse = serde_json::from_value(m.take()).unwrap();
     assert!(client.upload_batch_parts(&m, &part()).await.is_err());
     assert_eq!(storage.count(), 0);
 }

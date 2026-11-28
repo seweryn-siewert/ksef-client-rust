@@ -57,11 +57,6 @@ async fn test_get_subunits_permissions_unfiltered() {
 
     match result {
         Ok(resp) => {
-            assert!(
-                resp.has_more == true || resp.has_more == false,
-                "has_more should be a boolean"
-            );
-
             if !resp.permissions.is_empty() {
                 let p = &resp.permissions[0];
                 assert!(!p.id.is_empty(), "Permission id should not be empty");
@@ -71,7 +66,7 @@ async fn test_get_subunits_permissions_unfiltered() {
                 );
             }
         }
-        Err(ksef_client::KsefError::ApiError(code, _)) if code == 500 => {
+        Err(ksef_client::KsefError::ApiError(500, _)) => {
             eprintln!("get_subunits_permissions unfiltered returned 500; skipping assertions");
             return;
         }
@@ -126,11 +121,6 @@ async fn test_get_subunits_permissions_filtered() {
 
     match result {
         Ok(resp) => {
-            assert!(
-                resp.has_more == true || resp.has_more == false,
-                "has_more should be a boolean"
-            );
-
             if !resp.permissions.is_empty() {
                 let p = &resp.permissions[0];
                 assert!(!p.id.is_empty(), "Permission id should not be empty");
@@ -140,7 +130,7 @@ async fn test_get_subunits_permissions_filtered() {
                 );
             }
         }
-        Err(ksef_client::KsefError::ApiError(code, _)) if code == 500 => {
+        Err(ksef_client::KsefError::ApiError(500, _)) => {
             eprintln!("get_subunits_permissions filtered returned 500; skipping assertions");
             return;
         }

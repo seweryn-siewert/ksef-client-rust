@@ -16,15 +16,7 @@ pub mod error {
 
 /// Transport configuration: URL policy, size limits, polling budgets.
 pub mod transport {
-    pub use crate::client::http::{Limits, PollPolicy, TransportPolicy, is_non_public};
-}
-
-/// Validation of identifiers used in URLs and requests.
-pub mod ident {
-    pub use crate::client::ident::{
-        IdentifierKind, IdentifierProblem, InvalidIdentifier, MAX_IDENTIFIER_LEN,
-        normalize_internal_id, validate,
-    };
+    pub use crate::client::http::{Limits, PollPolicy, TransportPolicy};
 }
 
 /// XAdES signature verification (the signature itself is made by `KsefClient::xades`).
@@ -77,13 +69,11 @@ pub mod certificates {
 pub mod invoices {
     pub use crate::client::traits::invoices::KsefInvoices;
 
+    pub use crate::client::fetching_invoices::export_invoices::InvoicePackageMetadata;
     pub use crate::client::fetching_invoices::export_invoices::{
         EncryptionInfo, ExportInvoicesRequest, ExportInvoicesResponse,
         ExportInvoicesStatusResponse, ExportPackage, ExportPackagePart, ExportResult, ExportStatus,
         ExportedPart,
-    };
-    pub use crate::client::fetching_invoices::export_invoices::{
-        InvoicePackageMetadata, download_export_parts,
     };
     pub use crate::client::fetching_invoices::fetch_invoice::FetchInvoiceResponse;
     pub use crate::client::fetching_invoices::fetch_invoice_metadata::{

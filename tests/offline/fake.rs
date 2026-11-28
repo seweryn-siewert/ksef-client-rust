@@ -43,10 +43,9 @@ pub fn client_for(base: &str, policy: TransportPolicy) -> KsefClient {
 /// Answers the authentication endpoints; `None` for other paths. Every authentication gets a
 /// new reference number and new synthetic tokens (`auth-N`, `access-N`, `refresh-N`).
 pub fn auth_routes(counter: &AtomicU32, req: &Request) -> Option<Response> {
-    let path = req
-        .path()
-        .trim_start_matches("/gw/ksef/api")
-        .trim_start_matches("/api");
+    // Any gateway prefix before /v2/ is ignored.
+    let path = req.path();
+    let path = path.find("/v2/").map_or(path, |i| &path[i..]);
     match (req.method.as_str(), path) {
         ("POST", "/v2/auth/challenge") => Some(Response::json(
             200,

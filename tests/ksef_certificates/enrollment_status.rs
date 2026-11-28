@@ -36,11 +36,11 @@ async fn test_get_enrollment_status() {
         }
         Err(e) => {
             println!("Enrollment failed: {:?}", e);
-            if let KsefError::ApiError(code, _) = e {
-                if code >= 400 {
-                    println!("Skipping status check due to enrollment failure (business error).");
-                    return;
-                }
+            if let KsefError::ApiError(code, _) = e
+                && code >= 400
+            {
+                println!("Skipping status check due to enrollment failure (business error).");
+                return;
             }
             panic!("Unexpected error during enrollment setup: {:?}", e);
         }

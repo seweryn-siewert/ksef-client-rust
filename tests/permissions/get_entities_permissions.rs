@@ -66,7 +66,7 @@ async fn test_get_entities_permissions() {
                 );
             }
         }
-        Err(ksef_client::KsefError::ApiError(code, _)) if code == 500 => {
+        Err(ksef_client::KsefError::ApiError(500, _)) => {
             eprintln!("get_entities_permissions returned 500; skipping test");
             return;
         }

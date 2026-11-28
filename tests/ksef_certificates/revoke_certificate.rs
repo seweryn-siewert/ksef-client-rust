@@ -36,13 +36,11 @@ async fn test_revoke_certificate() {
         }
         Err(e) => {
             println!("Enrollment failed: {:?}", e);
-            if let KsefError::ApiError(code, _) = e {
-                if code >= 400 {
-                    println!(
-                        "Skipping revocation test due to enrollment failure (business error)."
-                    );
-                    return;
-                }
+            if let KsefError::ApiError(code, _) = e
+                && code >= 400
+            {
+                println!("Skipping revocation test due to enrollment failure (business error).");
+                return;
             }
             panic!("Unexpected error during enrollment setup: {:?}", e);
         }

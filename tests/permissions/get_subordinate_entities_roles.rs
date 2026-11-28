@@ -71,7 +71,7 @@ async fn test_get_subordinate_entities_roles() {
         .await
     {
         Ok(r) => r,
-        Err(ksef_client::KsefError::ApiError(code, _)) if code == 500 => {
+        Err(ksef_client::KsefError::ApiError(500, _)) => {
             eprintln!("get_subordinate_entities_roles returned 500; skipping test");
             return;
         }

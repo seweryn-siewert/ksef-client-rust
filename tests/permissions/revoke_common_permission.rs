@@ -72,7 +72,7 @@ async fn test_grant_and_revoke_common_permission_workflow() {
         .await
     {
         Ok(list) => list,
-        Err(ksef_client::KsefError::ApiError(code, _)) if code == 500 => {
+        Err(ksef_client::KsefError::ApiError(500, _)) => {
             eprintln!("get_persons_permissions returned 500; skipping test");
             return;
         }
@@ -124,7 +124,7 @@ async fn test_grant_and_revoke_common_permission_workflow() {
         .await
     {
         Ok(list) => list,
-        Err(ksef_client::KsefError::ApiError(code, _)) if code == 500 => {
+        Err(ksef_client::KsefError::ApiError(500, _)) => {
             eprintln!("get_persons_permissions returned 500 after revoke; skipping assertions");
             return;
         }

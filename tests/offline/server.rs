@@ -68,12 +68,6 @@ impl Response {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn header(mut self, name: &str, value: &str) -> Self {
-        self.headers.push((name.into(), value.into()));
-        self
-    }
-
     pub fn chunked(mut self) -> Self {
         self.chunked = true;
         self

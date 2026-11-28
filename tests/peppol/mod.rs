@@ -1,1 +1,1 @@
-pub mod peppol;
+pub mod providers;

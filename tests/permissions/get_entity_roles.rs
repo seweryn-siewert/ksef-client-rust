@@ -30,7 +30,7 @@ async fn test_get_entity_roles() {
                 resp.has_more
             );
         }
-        Err(ksef_client::KsefError::ApiError(code, _)) if code == 500 => {
+        Err(ksef_client::KsefError::ApiError(500, _)) => {
             eprintln!("get_entity_roles (pageSize=10) returned 500; skipping second check");
             return;
         }

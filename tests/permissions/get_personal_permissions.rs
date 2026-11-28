@@ -15,10 +15,6 @@ async fn test_get_personal_permissions() {
     );
 
     let resp = result.unwrap();
-    assert!(
-        resp.has_more == true || resp.has_more == false,
-        "has_more should be a boolean"
-    );
 
     if !resp.permissions.is_empty() {
         let p = &resp.permissions[0];

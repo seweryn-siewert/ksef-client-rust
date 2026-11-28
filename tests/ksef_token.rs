@@ -42,7 +42,7 @@ async fn test_ksef_token_lifecycle() {
         return;
     }
 
-    if let Err(_) = client.get_access_token().await {
+    if client.get_access_token().await.is_err() {
         println!("Could not retrieve access token immediately, skipping KSeF token tests.");
         return;
     }

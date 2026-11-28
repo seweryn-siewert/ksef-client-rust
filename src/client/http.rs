@@ -127,29 +127,12 @@ impl TransportPolicy {
         self
     }
 
-    /// Replaces the list of allowed storage hosts.
-    pub fn storage_hosts(mut self, hosts: Vec<String>) -> Self {
-        self.storage_hosts = hosts.into_iter().map(|h| h.to_ascii_lowercase()).collect();
-        self
-    }
-
     /// Blocks (or allows) storage transfers to loopback, private, link-local and other
     /// non-public addresses. The check runs on IP literals in URLs and on every DNS result.
     /// With an HTTP proxy the target name is resolved by the proxy, so the DNS check does not
     /// apply; enabling the block therefore also disables system proxies for storage transfers.
     pub fn block_private_networks(mut self, block: bool) -> Self {
         self.block_private_networks = block;
-        self
-    }
-
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
-    }
-
-    /// Whether the API client uses the proxies from the environment (`HTTPS_PROXY`, ...).
-    pub fn use_system_proxy(mut self, use_proxy: bool) -> Self {
-        self.use_system_proxy = use_proxy;
         self
     }
 
@@ -277,7 +260,7 @@ fn host_ip(url: &Url) -> Option<IpAddr> {
 /// Loopback, private, link-local, shared (CGNAT), documentation, multicast, broadcast,
 /// unspecified and reserved addresses, including IPv4 addresses embedded in IPv6
 /// (IPv4-mapped, IPv4-compatible, NAT64, 6to4).
-pub fn is_non_public(ip: IpAddr) -> bool {
+pub(crate) fn is_non_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => is_non_public_v4(v4),
         IpAddr::V6(v6) => is_non_public_v6(v6),

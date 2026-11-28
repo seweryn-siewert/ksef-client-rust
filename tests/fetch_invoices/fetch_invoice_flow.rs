@@ -108,15 +108,14 @@ async fn test_fetch_invoice_flow() {
             if !resp.invoices.is_empty() {
                 println!("Fetched {} invoices", resp.invoices.len());
 
-                if let Some(ksef_number) = &online_session_status.ksef_number {
-                    if let Some(found_invoice) = resp
+                if let Some(ksef_number) = &online_session_status.ksef_number
+                    && let Some(found_invoice) = resp
                         .invoices
                         .iter()
                         .find(|inv| inv.ksef_number == *ksef_number)
-                    {
-                        println!("Found online invoice: {}", ksef_number);
-                        assert_eq!(found_invoice.seller.nip, nip, "Seller NIP should match");
-                    }
+                {
+                    println!("Found online invoice: {}", ksef_number);
+                    assert_eq!(found_invoice.seller.nip, nip, "Seller NIP should match");
                 }
 
                 ksef_number = resp.invoices.last().unwrap().ksef_number.clone();

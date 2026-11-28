@@ -25,11 +25,9 @@ async fn valid_identifier_reaches_the_expected_path_under_a_gateway_prefix() {
             })
     })
     .await;
-    // The auth routes of the fake server strip "/api"; give them the prefixed paths too.
     let base = format!("{}/gw/ksef/api", server.url());
     let mut client = fake::client_for(&base, TransportPolicy::local_testing());
-    // Authenticate through the prefixed base: the fake answers /gw/ksef/api/v2/auth/... too.
-    authenticate_prefixed(&mut client).await;
+    fake::authenticate(&mut client).await;
     client
         .get_export_status(ReferenceNumber::new(r.clone()).unwrap())
         .await
@@ -41,10 +39,6 @@ async fn valid_identifier_reaches_the_expected_path_under_a_gateway_prefix() {
         last.header("host"),
         Some(format!("127.0.0.1:{}", server.port).as_str())
     );
-}
-
-async fn authenticate_prefixed(client: &mut KsefClient) {
-    fake::authenticate(client).await;
 }
 
 #[tokio::test]

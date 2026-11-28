@@ -26,7 +26,7 @@ async fn test_get_eu_entities_permissions() {
                 );
             }
         }
-        Err(KsefError::ApiError(code, _)) if code == 500 => {
+        Err(KsefError::ApiError(500, _)) => {
             eprintln!("get_eu_entities_permissions returned 500; skipping test");
             return;
         }
@@ -51,7 +51,7 @@ async fn test_get_eu_entities_permissions() {
                 resp.permissions.len()
             );
         }
-        Err(KsefError::ApiError(code, _)) if code == 500 => {
+        Err(KsefError::ApiError(500, _)) => {
             eprintln!("get_eu_entities_permissions (typed) returned 500; skipping second check");
             return;
         }

@@ -210,10 +210,6 @@ impl KsefClient {
         self.poll
     }
 
-    pub fn transport_policy(&self) -> &TransportPolicy {
-        &self.policy
-    }
-
     /// Changes the context. All credentials of the previous context (authentication token,
     /// access and refresh tokens, loaded KSeF token) are removed; authenticate again afterwards.
     pub fn switch_context(&mut self, context: ContextIdentifier) -> Result<(), KsefError> {

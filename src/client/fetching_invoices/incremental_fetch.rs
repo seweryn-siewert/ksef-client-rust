@@ -79,7 +79,7 @@ impl IncrementalFetchState {
     /// `lastPermanentStorageDate` for a truncated package, `permanentStorageHwmDate` otherwise.
     /// The point must parse, must not move backwards, must not pass `window_end`, and a
     /// truncated package must make progress.
-    pub fn next_point(
+    pub(crate) fn next_point(
         export_result: &ExportResult,
         start: DateTime<Utc>,
         window_end: Option<DateTime<Utc>>,
