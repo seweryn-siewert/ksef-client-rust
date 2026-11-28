@@ -349,19 +349,8 @@ pub async fn grant_indirect_entity_permissions(
     request: GrantIndirectEntityPermissionsRequest,
 ) -> Result<GrantIndirectEntityPermissionsResponse, KsefError> {
     let url = client.api_url(routes::PERMISSIONS_INDIRECT_GRANTS_PATH, &[])?;
-    let access_token = client.bearer()?;
 
-    let resp = client
-        .send(
-            client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token)
-                .json(&request),
-        )
-        .await?;
-
-    let parsed: GrantIndirectEntityPermissionsResponse = client.read_json(resp).await?;
-    Ok(parsed)
+    client
+        .send_json(client.request(reqwest::Method::POST, url)?.json(&request))
+        .await
 }

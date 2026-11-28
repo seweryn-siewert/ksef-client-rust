@@ -58,8 +58,6 @@ pub async fn get_invoice_status(
             ),
         ],
     )?;
-
-    let access_token = client.bearer()?;
     // 100 and 150: still being processed.
     poll(
         client.poll_policy(),
@@ -67,13 +65,7 @@ pub async fn get_invoice_status(
         invoice_reference_number,
         || async {
             let parsed: GetInvoiceStatusResponse = client
-                .send_json(
-                    client
-                        .api()
-                        .get(url.clone())
-                        .header("Accept", "application/json")
-                        .bearer_auth(access_token),
-                )
+                .send_json(client.request(reqwest::Method::GET, url.clone())?)
                 .await?;
             Ok(match parsed.invoice_status.code {
                 100 | 150 => Poll::Pending,

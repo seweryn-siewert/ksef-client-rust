@@ -161,16 +161,8 @@ pub async fn start_export_invoices(
     request: ExportInvoicesRequest,
 ) -> Result<ExportInvoicesResponse, KsefError> {
     let url = client.api_url(routes::INVOICES_EXPORTS_PATH, &[])?;
-    let token = client.bearer()?;
     client
-        .send_json(
-            client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
-                .bearer_auth(token)
-                .json(&request),
-        )
+        .send_json(client.request(reqwest::Method::POST, url)?.json(&request))
         .await
 }
 
@@ -186,15 +178,8 @@ pub async fn get_export_status(
             reference_number,
         )],
     )?;
-    let token = client.bearer()?;
     client
-        .send_json(
-            client
-                .api()
-                .get(url)
-                .header("Accept", "application/json")
-                .bearer_auth(token),
-        )
+        .send_json(client.request(reqwest::Method::GET, url)?)
         .await
 }
 

@@ -36,16 +36,11 @@ pub async fn revoke_certificate(
         revocation_reason: reason,
     };
 
-    let access_token = client.bearer()?;
-
     client
         .send_empty(
             client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
+                .request(reqwest::Method::POST, url)?
                 .header("Content-Type", "application/json")
-                .bearer_auth(access_token)
                 .json(&request),
         )
         .await

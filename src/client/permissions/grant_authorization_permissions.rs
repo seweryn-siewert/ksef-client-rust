@@ -115,17 +115,9 @@ pub async fn grant_authorization_permissions(
     request: GrantAuthorizationPermissionsRequest,
 ) -> Result<OperationStatusResponse, KsefError> {
     let url = client.api_url(routes::PERMISSIONS_AUTHORIZATIONS_GRANTS_PATH, &[])?;
-    let access_token = client.bearer()?;
 
     let resp = client
-        .send(
-            client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token)
-                .json(&request),
-        )
+        .send(client.request(reqwest::Method::POST, url)?.json(&request))
         .await?;
 
     let parsed: GrantAuthorizationPermissionsResponse = client.read_json(resp).await?;

@@ -183,19 +183,8 @@ pub async fn grant_eu_entity_representative_permissions(
         routes::PERMISSIONS_EU_ENTITIES_REPRESENTATIVE_GRANTS_PATH,
         &[],
     )?;
-    let access_token = client.bearer()?;
 
-    let resp = client
-        .send(
-            client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token)
-                .json(&request),
-        )
-        .await?;
-
-    let parsed: GrantEuEntityRepresentativePermissionsResponse = client.read_json(resp).await?;
-    Ok(parsed)
+    client
+        .send_json(client.request(reqwest::Method::POST, url)?.json(&request))
+        .await
 }

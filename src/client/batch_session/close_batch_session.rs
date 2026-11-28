@@ -17,15 +17,7 @@ pub async fn close_batch_session(
         )],
     )?;
 
-    let token = client.bearer()?;
-
     client
-        .send_empty(
-            client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
-                .bearer_auth(token),
-        )
+        .send_empty(client.request(reqwest::Method::POST, url)?)
         .await
 }

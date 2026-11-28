@@ -61,14 +61,9 @@ pub async fn get_entities_permissions(
 ) -> Result<GetEntitiesPermissionsResponse, KsefError> {
     let url = client.api_url(routes::PERMISSIONS_QUERY_ENTITIES_GRANTS_PATH, &[])?;
 
-    let token = client.bearer()?;
-
     let mut req = client
-        .api()
-        .post(url)
-        .header("Accept", "application/json")
-        .header("Content-Type", "application/json")
-        .bearer_auth(token);
+        .request(reqwest::Method::POST, url)?
+        .header("Content-Type", "application/json");
 
     if let Some(offset) = page_offset {
         req = req.query(&[("pageOffset", offset.to_string())]);
@@ -87,8 +82,5 @@ pub async fn get_entities_permissions(
         req = req.json(&serde_json::json!({}));
     }
 
-    let resp = client.send(req).await?;
-
-    let parsed: GetEntitiesPermissionsResponse = client.read_json(resp).await?;
-    Ok(parsed)
+    client.send_json(req).await
 }

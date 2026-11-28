@@ -35,21 +35,13 @@ pub async fn get_enrollment_status(
             reference_number,
         )],
     )?;
-
-    let access_token = client.bearer()?;
     poll(
         client.poll_policy(),
         "certificate enrollment",
         reference_number,
         || async {
             let parsed: EnrollmentStatusResponse = client
-                .send_json(
-                    client
-                        .api()
-                        .get(url.clone())
-                        .header("Accept", "application/json")
-                        .bearer_auth(access_token),
-                )
+                .send_json(client.request(reqwest::Method::GET, url.clone())?)
                 .await?;
             Ok(match parsed.status.code {
                 100 => Poll::Pending,

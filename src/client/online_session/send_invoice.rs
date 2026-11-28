@@ -87,22 +87,9 @@ pub async fn send_invoice_with_mode(
         )],
     )?;
 
-    let token = client.bearer()?;
-
-    let resp = client
-        .send(
-            client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
-                .bearer_auth(token)
-                .json(&request),
-        )
-        .await?;
-
-    let parsed: SendInvoiceResponse = client.read_json(resp).await?;
-
-    Ok(parsed)
+    client
+        .send_json(client.request(reqwest::Method::POST, url)?.json(&request))
+        .await
 }
 
 #[cfg(test)]

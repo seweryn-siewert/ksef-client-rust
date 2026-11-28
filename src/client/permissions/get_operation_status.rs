@@ -69,15 +69,8 @@ pub async fn get_operation_status(
             reference_number,
         )],
     )?;
-    let token = client.bearer()?;
     let parsed_value: Value = client
-        .send_json(
-            client
-                .api()
-                .get(url)
-                .header("Accept", "application/json")
-                .bearer_auth(token),
-        )
+        .send_json(client.request(reqwest::Method::GET, url)?)
         .await?;
     Ok(OperationStatusResponse::from_value(parsed_value))
 }

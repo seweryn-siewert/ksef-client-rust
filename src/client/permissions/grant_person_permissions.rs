@@ -326,17 +326,9 @@ pub async fn grant_person_permissions(
     request: GrantPersonPermissionsRequest,
 ) -> Result<GrantPersonPermissionsResponse, KsefError> {
     let url = client.api_url(routes::PERMISSIONS_PERSONS_GRANTS_PATH, &[])?;
-    let access_token = client.bearer()?;
 
     let resp = client
-        .send(
-            client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token)
-                .json(&request),
-        )
+        .send(client.request(reqwest::Method::POST, url)?.json(&request))
         .await?;
 
     let parsed_value: serde_json::Value = client.read_json(resp).await?;

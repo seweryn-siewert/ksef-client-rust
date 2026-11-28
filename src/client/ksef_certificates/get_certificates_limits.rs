@@ -21,18 +21,7 @@ pub struct LimitDetails {
 pub async fn get_certificates_limits(client: &KsefClient) -> Result<CertificateLimits, KsefError> {
     let url = client.api_url(routes::CERTIFICATES_LIMITS_PATH, &[])?;
 
-    let access_token = client.bearer()?;
-
-    let resp = client
-        .send(
-            client
-                .api()
-                .get(url)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token),
-        )
-        .await?;
-
-    let parsed: CertificateLimits = client.read_json(resp).await?;
-    Ok(parsed)
+    client
+        .send_json(client.request(reqwest::Method::GET, url)?)
+        .await
 }

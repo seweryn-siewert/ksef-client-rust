@@ -21,16 +21,8 @@ pub async fn revoke_authorizations_permission(
         )],
     )?;
 
-    let access_token = client.bearer()?;
-
     let resp = client
-        .send(
-            client
-                .api()
-                .delete(url)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token),
-        )
+        .send(client.request(reqwest::Method::DELETE, url)?)
         .await?;
 
     let parsed_value: Value = client.read_json(resp).await?;

@@ -69,21 +69,14 @@ pub async fn new_ksef_token(
     })
     .to_string();
 
-    let token = client.bearer()?;
-    let resp = client
-        .send(
+    client
+        .send_json(
             client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
+                .request(reqwest::Method::POST, url)?
                 .header("Content-Type", "application/json")
-                .body(body)
-                .bearer_auth(token),
+                .body(body),
         )
-        .await?;
-
-    let parsed: KsefToken = client.read_json(resp).await?;
-    Ok(parsed)
+        .await
 }
 
 pub async fn new_ksef_token_and_load(

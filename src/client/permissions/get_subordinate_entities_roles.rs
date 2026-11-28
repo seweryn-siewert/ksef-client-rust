@@ -47,14 +47,9 @@ pub async fn get_subordinate_entities_roles(
         &[],
     )?;
 
-    let token = client.bearer()?;
-
     let mut req = client
-        .api()
-        .post(url)
-        .header("Accept", "application/json")
-        .header("Content-Type", "application/json")
-        .bearer_auth(token);
+        .request(reqwest::Method::POST, url)?
+        .header("Content-Type", "application/json");
 
     if let Some(offset) = page_offset {
         req = req.query(&[("pageOffset", offset.to_string())]);
@@ -90,8 +85,5 @@ pub async fn get_subordinate_entities_roles(
         req = req.json(&Value::Object(Map::new()));
     }
 
-    let resp = client.send(req).await?;
-
-    let parsed: GetSubordinateEntitiesRolesResponse = client.read_json(resp).await?;
-    Ok(parsed)
+    client.send_json(req).await
 }

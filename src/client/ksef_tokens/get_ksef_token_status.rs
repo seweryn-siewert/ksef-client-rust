@@ -18,18 +18,7 @@ pub async fn get_ksef_token_status(
         )],
     )?;
 
-    let access_token = client.bearer()?;
-
-    let resp = client
-        .send(
-            client
-                .api()
-                .get(url)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token),
-        )
-        .await?;
-
-    let parsed: DetailedKsefToken = client.read_json(resp).await?;
-    Ok(parsed)
+    client
+        .send_json(client.request(reqwest::Method::GET, url)?)
+        .await
 }

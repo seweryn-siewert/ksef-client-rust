@@ -527,13 +527,7 @@ pub async fn fetch_invoice_metadata(
 ) -> Result<FetchInvoiceMetadataResponse, KsefError> {
     let url = client.api_url(routes::INVOICES_QUERY_METADATA_PATH, &[])?;
 
-    let token = client.bearer()?;
-
-    let mut req = client
-        .api()
-        .post(url)
-        .header("Accept", "application/json")
-        .bearer_auth(token);
+    let mut req = client.request(reqwest::Method::POST, url)?;
 
     if let Some(offset) = request.page_offset {
         req = req.query(&[("pageOffset", offset)]);
@@ -542,9 +536,5 @@ pub async fn fetch_invoice_metadata(
         req = req.query(&[("pageSize", size)]);
     }
 
-    let resp = client.send(req.json(&request.query)).await?;
-
-    let parsed: FetchInvoiceMetadataResponse = client.read_json(resp).await?;
-
-    Ok(parsed)
+    client.send_json(req.json(&request.query)).await
 }

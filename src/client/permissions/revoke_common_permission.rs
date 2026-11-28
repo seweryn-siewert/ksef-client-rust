@@ -21,37 +21,16 @@ pub async fn revoke_common_permission(
         )],
     )?;
 
-    let access_token = client.bearer()?;
-
-    let resp = client
-        .send(
-            client
-                .api()
-                .delete(url)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token),
-        )
+    let parsed_value: Value = client
+        .send_json(client.request(reqwest::Method::DELETE, url)?)
         .await?;
-
-    let parsed_value: serde_json::Value = client.read_json(resp).await?;
     process_status_response(client, parsed_value).await
 }
 
 pub async fn get_common_permissions(client: &KsefClient) -> Result<Value, KsefError> {
     let url = client.api_url(routes::PERMISSIONS_COMMON_GRANTS_PATH, &[])?;
 
-    let access_token = client.bearer()?;
-
-    let resp = client
-        .send(
-            client
-                .api()
-                .get(url)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token),
-        )
-        .await?;
-
-    let parsed: Value = client.read_json(resp).await?;
-    Ok(parsed)
+    client
+        .send_json(client.request(reqwest::Method::GET, url)?)
+        .await
 }

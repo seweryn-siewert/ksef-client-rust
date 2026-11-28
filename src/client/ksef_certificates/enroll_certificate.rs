@@ -34,20 +34,12 @@ pub async fn enroll_certificate(
 ) -> Result<EnrollCertificateResponse, KsefError> {
     let url = client.api_url(routes::CERTIFICATES_ENROLLMENT_PATH, &[])?;
 
-    let access_token = client.bearer()?;
-
-    let resp = client
-        .send(
+    client
+        .send_json(
             client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
+                .request(reqwest::Method::POST, url)?
                 .header("Content-Type", "application/json")
-                .bearer_auth(access_token)
                 .json(&request),
         )
-        .await?;
-
-    let parsed: EnrollCertificateResponse = client.read_json(resp).await?;
-    Ok(parsed)
+        .await
 }

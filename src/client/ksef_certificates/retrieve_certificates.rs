@@ -34,16 +34,11 @@ pub async fn retrieve_certificates(
         certificate_serial_numbers: serial_numbers,
     };
 
-    let access_token = client.bearer()?;
-
     let resp = client
         .send(
             client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
+                .request(reqwest::Method::POST, url)?
                 .header("Content-Type", "application/json")
-                .bearer_auth(access_token)
                 .json(&request),
         )
         .await?;

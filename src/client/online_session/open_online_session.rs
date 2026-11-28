@@ -120,20 +120,7 @@ pub async fn open_online_session(
 ) -> Result<OpenOnlineSessionResponse, KsefError> {
     let url = client.api_url(routes::SESSIONS_ONLINE_PATH, &[])?;
 
-    let token = client.bearer()?;
-
-    let resp = client
-        .send(
-            client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
-                .bearer_auth(token)
-                .json(&request),
-        )
-        .await?;
-
-    let parsed: OpenOnlineSessionResponse = client.read_json(resp).await?;
-
-    Ok(parsed)
+    client
+        .send_json(client.request(reqwest::Method::POST, url)?.json(&request))
+        .await
 }

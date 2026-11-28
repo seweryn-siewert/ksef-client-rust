@@ -114,13 +114,7 @@ pub async fn get_personal_permissions(
 ) -> Result<GetPersonalPermissionsResponse, KsefError> {
     let url = client.api_url(routes::PERMISSIONS_QUERY_PERSONAL_GRANTS_PATH, &[])?;
 
-    let token = client.bearer()?;
-
-    let mut req = client
-        .api()
-        .post(url)
-        .header("Accept", "application/json")
-        .bearer_auth(token);
+    let mut req = client.request(reqwest::Method::POST, url)?;
 
     if let Some(offset) = page_offset {
         req = req.query(&[("pageOffset", offset)]);
@@ -135,8 +129,5 @@ pub async fn get_personal_permissions(
         req = req.json(&Value::Object(serde_json::Map::new()));
     }
 
-    let resp = client.send(req).await?;
-
-    let parsed: GetPersonalPermissionsResponse = client.read_json(resp).await?;
-    Ok(parsed)
+    client.send_json(req).await
 }

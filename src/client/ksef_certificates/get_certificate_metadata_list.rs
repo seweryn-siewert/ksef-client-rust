@@ -82,21 +82,13 @@ pub async fn get_certificate_metadata_list(
         query_params.push(("pageOffset", offset.to_string()));
     }
 
-    let access_token = client.bearer()?;
-
-    let resp = client
-        .send(
+    client
+        .send_json(
             client
-                .api()
-                .post(url)
+                .request(reqwest::Method::POST, url)?
                 .query(&query_params)
-                .header("Accept", "application/json")
                 .header("Content-Type", "application/json")
-                .bearer_auth(access_token)
                 .json(&query),
         )
-        .await?;
-
-    let parsed: GetCertificateMetadataListResponse = client.read_json(resp).await?;
-    Ok(parsed)
+        .await
 }

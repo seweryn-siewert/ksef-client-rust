@@ -286,6 +286,20 @@ impl KsefClient {
         Ok(token)
     }
 
+    /// Authenticated API request (`Accept: application/json`, access token). Fails before any
+    /// connection when the client is not authenticated.
+    pub(crate) fn request(
+        &self,
+        method: reqwest::Method,
+        url: Url,
+    ) -> Result<RequestBuilder, KsefError> {
+        Ok(self
+            .api
+            .request(method, url)
+            .header("Accept", "application/json")
+            .bearer_auth(self.bearer()?))
+    }
+
     /// Sends an API request; a non-2xx response becomes an error with the body read up to the
     /// error-body limit.
     pub(crate) async fn send(&self, request: RequestBuilder) -> Result<Response, KsefError> {

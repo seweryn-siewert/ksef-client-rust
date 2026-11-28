@@ -211,7 +211,6 @@ pub async fn grant_subunit_permissions(
     request: GrantSubunitPermissionsRequest,
 ) -> Result<OperationStatusResponse, KsefError> {
     let url = client.api_url(routes::PERMISSIONS_SUBUNITS_GRANTS_PATH, &[])?;
-    let access_token = client.bearer()?;
 
     let mut req_to_send = request.clone();
     req_to_send.context_identifier.normalize()?;
@@ -219,10 +218,7 @@ pub async fn grant_subunit_permissions(
     let resp = client
         .send(
             client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token)
+                .request(reqwest::Method::POST, url)?
                 .json(&req_to_send),
         )
         .await?;

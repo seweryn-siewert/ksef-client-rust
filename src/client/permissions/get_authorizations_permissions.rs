@@ -95,13 +95,8 @@ pub async fn get_authorizations_permissions(
     request: GetAuthorizationsPermissionsRequest,
 ) -> Result<GetAuthorizationsPermissionsResponse, KsefError> {
     let url = client.api_url(routes::PERMISSIONS_QUERY_AUTHORIZATIONS_GRANTS_PATH, &[])?;
-    let access_token = client.bearer()?;
 
-    let mut req = client
-        .api()
-        .post(url)
-        .header("Accept", "application/json")
-        .bearer_auth(access_token);
+    let mut req = client.request(reqwest::Method::POST, url)?;
 
     if let Some(offset) = page_offset {
         req = req.query(&[("pageOffset", offset)]);
@@ -110,8 +105,5 @@ pub async fn get_authorizations_permissions(
         req = req.query(&[("pageSize", size)]);
     }
 
-    let resp = client.send(req.json(&request)).await?;
-
-    let parsed: GetAuthorizationsPermissionsResponse = client.read_json(resp).await?;
-    Ok(parsed)
+    client.send_json(req.json(&request)).await
 }

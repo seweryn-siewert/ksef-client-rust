@@ -38,19 +38,11 @@ pub async fn get_peppol_providers(
         query_params.push(("pageOffset", offset.to_string()));
     }
 
-    let access_token = client.bearer()?;
-
-    let resp = client
-        .send(
+    client
+        .send_json(
             client
-                .api()
-                .get(url)
-                .query(&query_params)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token),
+                .request(reqwest::Method::GET, url)?
+                .query(&query_params),
         )
-        .await?;
-
-    let parsed: GetPeppolProvidersResponse = client.read_json(resp).await?;
-    Ok(parsed)
+        .await
 }

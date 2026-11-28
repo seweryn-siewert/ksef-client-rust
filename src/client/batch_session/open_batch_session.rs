@@ -190,23 +190,13 @@ pub async fn open_batch_session(
 ) -> Result<OpenBatchSessionResponse, KsefError> {
     let url = client.api_url(routes::SESSIONS_BATCH_PATH, &[])?;
 
-    let token = client.bearer()?;
-
-    let resp = client
-        .api()
-        .post(url)
-        .header("Accept", "application/json")
-        .bearer_auth(token);
+    let resp = client.request(reqwest::Method::POST, url)?;
 
     let body = serde_json::to_string(&request).unwrap_or_default();
 
-    let resp = client
-        .send(resp.body(body).header("Content-Type", "application/json"))
-        .await?;
-
-    let parsed: OpenBatchSessionResponse = client.read_json(resp).await?;
-
-    Ok(parsed)
+    client
+        .send_json(resp.body(body).header("Content-Type", "application/json"))
+        .await
 }
 
 /// URL without its query string and fragment (pre-signed URLs carry credentials there).

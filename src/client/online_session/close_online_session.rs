@@ -18,15 +18,7 @@ pub async fn close_online_session(
         )],
     )?;
 
-    let access_token = client.bearer()?;
-
     client
-        .send_empty(
-            client
-                .api()
-                .post(url)
-                .header("Accept", "application/json")
-                .bearer_auth(access_token),
-        )
+        .send_empty(client.request(reqwest::Method::POST, url)?)
         .await
 }
