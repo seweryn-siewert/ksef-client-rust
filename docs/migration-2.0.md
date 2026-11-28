@@ -79,8 +79,9 @@ Przykłady z dokumentacji 1.0 (`docs/authentication*.md`, `docs/ksef_tokens*.md`
 
 ## Inne
 
-- Identyfikatory (`ReferenceNumber`, `KsefNumber`, `Nip`, `CertificateSerialNumber`) są
-  walidowane w `new`, `TryFrom`, `FromStr` i serde; `new` zwraca `Result`.
+- Identyfikatory (`ReferenceNumber`, `KsefNumber`) są
+  walidowane w `new`, `TryFrom`, `FromStr` i serde; `new` zwraca `Result`. Nieużywane typy `Nip`,
+  `CertificateSerialNumber` i `InvoiceHash` usunięto.
 - `FetchInvoiceResponse::hash` i `GetInvoiceUpoResponse::hash` to `Option<String>`: nagłówek
   `x-ms-meta-hash` jest sprawdzany z treścią; brak nagłówka = `None` (treść niezweryfikowana).
 - `split_zip(content, max)` zwraca `Result`; `max` dotyczy rozmiaru **po** zaszyfrowaniu.

@@ -1,12 +1,12 @@
 use crate::client::KsefClient;
 use crate::client::error::KsefError;
+use crate::client::http::{Poll, poll};
 use crate::client::ident::IdentifierKind;
 use crate::client::param;
 use crate::client::routes;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use tokio::time::sleep;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,38 +60,26 @@ pub async fn get_invoice_status(
     )?;
 
     let access_token = client.bearer()?;
-    let poll = client.poll_policy();
-    let start = std::time::Instant::now();
-    let mut attempts = 0u32;
-
-    loop {
-        attempts += 1;
-
-        let resp = client
-            .send(
-                client
-                    .api()
-                    .get(url.clone())
-                    .header("Accept", "application/json")
-                    .bearer_auth(access_token),
-            )
-            .await?;
-
-        let parsed: GetInvoiceStatusResponse = client.read_json(resp).await?;
-
-        if parsed.invoice_status.code == 100 || parsed.invoice_status.code == 150 {
-            if attempts >= poll.max_attempts || start.elapsed() + poll.interval > poll.max_elapsed {
-                return Err(KsefError::PollingBudgetExhausted {
-                    operation: "invoice status",
-                    reference_number: invoice_reference_number.to_string(),
-                    attempts,
-                    elapsed: start.elapsed(),
-                });
-            }
-            sleep(poll.interval).await;
-            continue;
-        }
-
-        return Ok(parsed);
-    }
+    // 100 and 150: still being processed.
+    poll(
+        client.poll_policy(),
+        "invoice status",
+        invoice_reference_number,
+        || async {
+            let parsed: GetInvoiceStatusResponse = client
+                .send_json(
+                    client
+                        .api()
+                        .get(url.clone())
+                        .header("Accept", "application/json")
+                        .bearer_auth(access_token),
+                )
+                .await?;
+            Ok(match parsed.invoice_status.code {
+                100 | 150 => Poll::Pending,
+                _ => Poll::Done(parsed),
+            })
+        },
+    )
+    .await
 }

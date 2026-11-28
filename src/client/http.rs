@@ -76,6 +76,45 @@ impl Default for PollPolicy {
     }
 }
 
+/// Result of one polling step.
+pub(crate) enum Poll<T> {
+    Done(T),
+    Pending,
+}
+
+/// Repeats `step` until it returns [`Poll::Done`], an error, or the [`PollPolicy`] budget
+/// (attempts or time) runs out — then [`KsefError::PollingBudgetExhausted`] with `operation`
+/// and `reference_number`.
+pub(crate) async fn poll<T, F, Fut>(
+    policy: PollPolicy,
+    operation: &'static str,
+    reference_number: &str,
+    mut step: F,
+) -> Result<T, KsefError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<Poll<T>, KsefError>>,
+{
+    let start = std::time::Instant::now();
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        if let Poll::Done(value) = step().await? {
+            return Ok(value);
+        }
+        if attempts >= policy.max_attempts || start.elapsed() + policy.interval > policy.max_elapsed
+        {
+            return Err(KsefError::PollingBudgetExhausted {
+                operation,
+                reference_number: reference_number.to_string(),
+                attempts,
+                elapsed: start.elapsed(),
+            });
+        }
+        tokio::time::sleep(policy.interval).await;
+    }
+}
+
 /// Rules for the addresses the client may connect to.
 #[derive(Debug, Clone)]
 pub struct TransportPolicy {

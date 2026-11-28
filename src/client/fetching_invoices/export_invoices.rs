@@ -2,7 +2,7 @@ use crate::client::KsefClient;
 use crate::client::batch_session::open_batch_session::redact_url;
 use crate::client::error::{IntegrityProblem, KnownReferences, KsefError, OperationStage};
 use crate::client::fetching_invoices::fetch_invoice_metadata::{InvoiceMetadata, QueryCriteria};
-use crate::client::http::{integrity, read_limited};
+use crate::client::http::{Poll, integrity, poll, read_limited};
 use crate::client::ident::IdentifierKind;
 use crate::client::online_session::encryption::EncryptionData;
 use crate::client::traits::*;
@@ -12,7 +12,6 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use openssl::symm::{Cipher, decrypt};
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use tokio::time::sleep;
 use zeroize::Zeroizing;
 
 #[derive(Debug, Serialize)]
@@ -433,41 +432,29 @@ pub async fn export_invoices(
         ..Default::default()
     };
 
-    let poll = client.poll_policy();
-    let start = std::time::Instant::now();
-    let mut attempts = 0;
-    let status_response = loop {
-        attempts += 1;
-        let status_response = get_export_status(client, &reference_number)
-            .await
-            .map_err(|e| e.at(OperationStage::WaitForExport, references.clone()))?;
-        match status_response.status.code {
-            200 => break status_response,
-            100 => {
-                if attempts >= poll.max_attempts
-                    || start.elapsed() + poll.interval > poll.max_elapsed
-                {
-                    return Err(KsefError::PollingBudgetExhausted {
-                        operation: "export",
-                        reference_number: reference_number.to_string(),
-                        attempts,
-                        elapsed: start.elapsed(),
-                    });
-                }
-                sleep(poll.interval).await;
-            }
-            code => {
-                return Err(KsefError::ApplicationError(
+    let status_response = poll(
+        client.poll_policy(),
+        "export",
+        reference_number.as_str(),
+        || async {
+            let status_response = get_export_status(client, &reference_number)
+                .await
+                .map_err(|e| e.at(OperationStage::WaitForExport, references.clone()))?;
+            match status_response.status.code {
+                200 => Ok(Poll::Done(status_response)),
+                100 => Ok(Poll::Pending),
+                code => Err(KsefError::ApplicationError(
                     code,
                     crate::client::error::sanitize_for_log(
                         &status_response.status.description,
                         512,
                     ),
                 )
-                .at(OperationStage::WaitForExport, references));
+                .at(OperationStage::WaitForExport, references.clone())),
             }
-        }
-    };
+        },
+    )
+    .await?;
 
     let package = status_response.package.clone().ok_or_else(|| {
         integrity("export status", IntegrityProblem::InvalidMetadata)

@@ -81,12 +81,6 @@ macro_rules! define_identifier {
 }
 
 define_identifier!(
-    Nip,
-    IdentifierKind::Nip,
-    "nip",
-    "Tax Identification Number (NIP)."
-);
-define_identifier!(
     KsefNumber,
     IdentifierKind::KsefNumber,
     "ksef_number",
@@ -98,32 +92,6 @@ define_identifier!(
     "reference_number",
     "Reference Number (e.g. for a session or an operation)."
 );
-define_identifier!(
-    CertificateSerialNumber,
-    IdentifierKind::CertificateSerialNumber,
-    "certificate_serial_number",
-    "Certificate Serial Number."
-);
-
-/// SHA-256 hash of an invoice, Base64 (not used in URL paths; not validated).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-pub struct InvoiceHash(String);
-
-impl InvoiceHash {
-    pub fn new(s: impl Into<String>) -> Self {
-        Self(s.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for InvoiceHash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -146,6 +114,5 @@ mod tests {
         }
         assert!(KsefNumber::new("6161425044-20261028-720184000005-41").is_ok());
         assert!(KsefNumber::new("../../v2/auth").is_err());
-        assert!(Nip::new("123456789ą").is_err());
     }
 }

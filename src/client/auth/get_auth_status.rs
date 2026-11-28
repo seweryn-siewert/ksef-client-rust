@@ -1,5 +1,6 @@
 use crate::client::KsefClient;
 use crate::client::error::{KsefError, sanitize_for_log};
+use crate::client::http::{Poll, poll};
 use crate::client::ident::IdentifierKind;
 use crate::client::traits::*;
 use crate::client::{param, routes};
@@ -28,47 +29,33 @@ pub async fn get_auth_status(client: &mut KsefClient) -> Result<bool, KsefError>
             &reference,
         )],
     )?;
-    let poll = client.poll_policy();
-    let start = std::time::Instant::now();
-    let mut attempts = 0;
-    loop {
-        attempts += 1;
-        let parsed: StatusResponse = client
-            .send_json(
-                client
-                    .api()
-                    .get(url.clone())
-                    .header("Accept", "application/json")
-                    .bearer_auth(KsefClient::secret_str(
-                        &client.auth_token.authentication_token,
-                    )),
-            )
-            .await?;
-
-        match parsed.status.code {
-            100 => {
-                if attempts >= poll.max_attempts
-                    || start.elapsed() + poll.interval > poll.max_elapsed
-                {
-                    return Err(KsefError::PollingBudgetExhausted {
-                        operation: "authentication",
-                        reference_number: reference,
-                        attempts,
-                        elapsed: start.elapsed(),
-                    });
-                }
-                tokio::time::sleep(poll.interval).await;
-            }
-            200 => {
-                client.get_access_token().await?;
-                return Ok(true);
-            }
-            code => {
-                return Err(KsefError::ApplicationError(
+    let shared: &KsefClient = client;
+    let token = KsefClient::secret_str(&shared.auth_token.authentication_token);
+    poll(
+        shared.poll_policy(),
+        "authentication",
+        &reference,
+        || async {
+            let parsed: StatusResponse = shared
+                .send_json(
+                    shared
+                        .api()
+                        .get(url.clone())
+                        .header("Accept", "application/json")
+                        .bearer_auth(token),
+                )
+                .await?;
+            match parsed.status.code {
+                100 => Ok(Poll::Pending),
+                200 => Ok(Poll::Done(())),
+                code => Err(KsefError::ApplicationError(
                     code,
                     sanitize_for_log(&parsed.status.description, 512),
-                ));
+                )),
             }
-        }
-    }
+        },
+    )
+    .await?;
+    client.get_access_token().await?;
+    Ok(true)
 }

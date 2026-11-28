@@ -79,8 +79,9 @@ Examples in the 1.0 documentation (`docs/authentication*.md`, `docs/ksef_tokens*
 
 ## Other
 
-- Identifiers (`ReferenceNumber`, `KsefNumber`, `Nip`, `CertificateSerialNumber`) are validated in
-  `new`, `TryFrom`, `FromStr` and serde; `new` returns `Result`.
+- Identifiers (`ReferenceNumber`, `KsefNumber`) are validated in
+  `new`, `TryFrom`, `FromStr` and serde; `new` returns `Result`. The unused types `Nip`,
+  `CertificateSerialNumber` and `InvoiceHash` were removed.
 - `FetchInvoiceResponse::hash` and `GetInvoiceUpoResponse::hash` are `Option<String>`: the
   `x-ms-meta-hash` header is checked against the content; a missing header gives `None` (content
   not verified).
