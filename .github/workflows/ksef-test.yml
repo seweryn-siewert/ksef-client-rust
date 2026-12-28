@@ -37,4 +37,12 @@ jobs:
       # One test at a time: parallel requests to the shared TEST environment cause sporadic
       # timeouts.
       - name: All tests (unit, local, KSeF TEST)
-        run: cargo test --locked --no-fail-fast -- --test-threads=1
+        shell: bash # with pipefail, so a test failure is not hidden by tee
+        run: cargo test --locked --no-fail-fast -- --test-threads=1 2>&1 | tee test.log
+      # Public annotations: the reason of a failure is visible without the full log. The tests
+      # use only generated data.
+      - name: Summary of failures
+        if: failure()
+        run: |
+          grep -E '^test .* FAILED$' test.log | sort -u | head -8 | sed 's/^/::error::/'
+          grep -A1 -E "panicked at" test.log | grep -vE '^--$|panicked at' | cut -c1-300 | sort | uniq -c | head -8 | sed 's/^/::error::/'
