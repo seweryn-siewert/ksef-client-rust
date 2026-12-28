@@ -94,14 +94,14 @@ async fn test_build_certificate_verification_url_signed_rsa() {
             "Nip",
             "2222222222",
             "2222222222",
-            "SERIAL456",
-            "abc123-_",
+            "01F20A5D352AE592",
+            "UtQp9Gpc51y-u3xApZjIjgkpZ01js_J8KflSPW8WzIE",
             Some(&pem_rsa),
         )
         .expect("signed url rsa");
 
     assert!(
-        signed.contains("/certificate/Nip/2222222222/2222222222/SERIAL456/"),
+        signed.contains("/certificate/Nip/2222222222/2222222222/01F20A5D352AE592/"),
         "Signed RSA URL missing expected prefix: {}",
         signed
     );
