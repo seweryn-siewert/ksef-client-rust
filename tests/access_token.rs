@@ -28,6 +28,10 @@ async fn test_access_token_refresh() {
         "Initial access token required for refresh test"
     );
 
+    // Token times have one-second precision: a refresh within the same second returns an
+    // identical token.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+
     println!("Refreshing access token...");
     match client.refresh_access_token().await {
         Ok(_) => {
@@ -37,9 +41,8 @@ async fn test_access_token_refresh() {
                 "New access token should not be empty"
             );
             // Never print tokens or token fragments.
-            assert_ne!(
-                initial_access_token.expose_secret(),
-                new_tokens.access_token.expose_secret(),
+            assert!(
+                initial_access_token.expose_secret() != new_tokens.access_token.expose_secret(),
                 "refresh should issue a new access token"
             );
             println!("Token refreshed.");
