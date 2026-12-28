@@ -1,8 +1,9 @@
 name: Rust
 
 on:
+  # Every branch, so a pushed branch is tested without opening a pull request.
   push:
-    branches: [ "main" ]
+    branches: [ "**" ]
   pull_request:
     branches: [ "main" ]
   schedule:

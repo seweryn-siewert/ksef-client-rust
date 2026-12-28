@@ -1,8 +1,22 @@
 name: KSeF TEST integration tests
 
-# Talks to the public KSeF TEST environment; run manually.
+# Talks to the public KSeF TEST environment (random NIP, never production). Runs after a push
+# that changes code, tests or dependencies, and can be started manually.
 on:
+  push:
+    branches: [ "**" ]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/ksef-test.yml"
   workflow_dispatch:
+
+# One run at a time against the shared TEST environment.
+concurrency:
+  group: ksef-test
+  cancel-in-progress: false
 
 permissions:
   contents: read
